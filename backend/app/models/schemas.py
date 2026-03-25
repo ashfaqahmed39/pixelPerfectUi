@@ -52,6 +52,7 @@ class ComparisonOptions(BaseModel):
     include_screenshots: bool = Field(True, description="Include element screenshots in report")
     generate_html_report: bool = Field(True, description="Generate HTML report")
     force_refresh: bool = Field(False, description="Force refresh data from Figma, bypassing cache")
+    login_script: Optional[str] = Field(None, description="Login script for private sites")
 
 
 class WebsiteInput(BaseModel):
