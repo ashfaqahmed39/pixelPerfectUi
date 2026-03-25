@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 from typing import Optional, List, Dict
 import json
+import shutil
 
 from app.models.schemas import ProgressUpdate, DiffReport
 from app.services.figma_extractor import FigmaExtractor
@@ -114,7 +115,7 @@ async def process_comparison_job(
         ))
         
         figma_extractor = FigmaExtractor()
-        
+
         if figma_input["type"] == "url":
             figma_data = figma_extractor.extract_from_url(
                 figma_url=figma_input["value"],
@@ -122,11 +123,34 @@ async def process_comparison_job(
                 node_id=figma_input.get("node_id"),
                 output_dir=output_dir / "figma"
             )
+
+        elif figma_input["type"] == "file":
+            source_path = Path(figma_input["value"])
+            if not source_path.is_absolute():
+                source_path = Path.cwd() / source_path
+
+            if not source_path.exists():
+                raise FileNotFoundError(f"Uploaded Figma image not found: {source_path}")
+
+            figma_dir = output_dir / "figma"
+            figma_dir.mkdir(parents=True, exist_ok=True)
+
+            target_path = figma_dir / source_path.name
+            shutil.copy2(source_path, target_path)
+
+            figma_data = {
+                "file_key": "uploaded",
+                "file_name": source_path.name,
+                "design_tokens": [],
+                "image_exports": {"uploaded": str(target_path)},
+                "metadata": {"source": "upload"}
+            }
+
         else:
             from fastapi import HTTPException
             raise HTTPException(
                 status_code=400,
-                detail="Only 'url' input type is currently supported"
+                detail="Unsupported figma_input type. Supported: 'url' and 'file'."
             )
         
         await asyncio.sleep(1)  # Allow user to read the message
