@@ -33,6 +33,8 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   const [forceRefresh, setForceRefresh] = useState(false)
   const [hasOAuthToken, setHasOAuthToken] = useState(false)
   const [useOAuth, setUseOAuth] = useState(true)
+  const [enableLogin, setEnableLogin] = useState(false)
+  const [loginScript, setLoginScript] = useState('')
 
   // Extract node ID from Figma URL
   const extractNodeIdFromUrl = (url: string): string => {
@@ -121,6 +123,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
           include_screenshots: true,
           generate_html_report: true,
           force_refresh: forceRefresh,
+          login_script: enableLogin ? loginScript : null,
         },
       })
 
@@ -331,6 +334,52 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                 className="w-full px-4 py-3.5 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-100 transition-all outline-none text-gray-900 placeholder-gray-400"
                 required
               />
+
+              {/* Private Login Section */}
+              <div className="space-y-3">
+                <label className="flex items-center gap-3 cursor-pointer group">
+                  <div className="relative">
+                    <input
+                      type="checkbox"
+                      checked={enableLogin}
+                      onChange={(e) => setEnableLogin(e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-10 h-6 bg-gray-200 rounded-full peer-checked:bg-emerald-500 transition-colors"></div>
+                    <div className="absolute left-1 top-1 w-4 h-4 bg-white rounded-full shadow peer-checked:translate-x-4 transition-transform"></div>
+                  </div>
+                  <span className="text-sm text-gray-700 group-hover:text-gray-900">
+                    Add private facing login
+                  </span>
+                </label>
+
+                {enableLogin && (
+                  <div className="pl-4 border-l-2 border-emerald-200">
+                    <label className="text-sm font-medium text-gray-700 mb-2 block">
+                      Login Script
+                    </label>
+                    <textarea
+                      value={loginScript}
+                      onChange={(e) => setLoginScript(e.target.value)}
+                      placeholder={`Example:
+await page.getByRole('textbox', { name: 'Email' }).click();
+await page.getByRole('textbox', { name: 'Email' }).fill('test@gmail.com');
+await page.getByRole('textbox', { name: 'Password' }).click();
+await page.getByRole('textbox', { name: 'Password' }).fill('yourPasswordHere');
+await page.getByRole('button', { name: 'Sign in' }).click();
+await page.waitForTimeout(1500); 
+await page.goto('http://yourWebsite/dashboard', { waitUntil: 'networkidle', timeout: 30000 });
+`}
+                      rows={8}
+                      className="w-full px-4 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-100 transition-all outline-none text-gray-900 placeholder-gray-400 text-sm font-mono"
+                      required
+                    />
+                    <p className="text-xs text-gray-500 mt-2">
+                      Use simple commands (fill/click/wait/goto) or paste raw Playwright JavaScript code. The system will automatically detect the format.
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Advanced Settings */}

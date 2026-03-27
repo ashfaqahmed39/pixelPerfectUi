@@ -154,6 +154,7 @@ async def process_comparison_job(
                 output_dir=output_dir / "website",
                 viewport=viewport,
                 timeout=settings.PLAYWRIGHT_TIMEOUT,
+                login_script=options.get("login_script"),
                 max_retries=3,
                 initial_delay=2.0,
                 backoff_factor=2.0
@@ -362,6 +363,7 @@ async def process_responsive_comparison(
                     output_dir=viewport_dir / "website",
                     viewport={"width": viewport_width, "height": viewport_height},
                     timeout=settings.PLAYWRIGHT_TIMEOUT,
+                    login_script=options.get("login_script"),
                     max_retries=3,
                     initial_delay=2.0,
                     backoff_factor=2.0

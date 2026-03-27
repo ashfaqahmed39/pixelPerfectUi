@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
@@ -84,13 +85,106 @@ class WebsiteAnalyzer:
         if self.playwright:
             await self.playwright.stop()
     
+    async def _execute_login_script(self, page: Page, login_script: str) -> None:
+        """
+        Execute a login script with  raw Playwright code js .
+        
+        Or raw Playwright JavaScript code (e.g., await page.getByRole('textbox', { name: 'Email' }).fill('value');)
+        
+        Args:
+            page: Playwright page object
+            login_script: Multi-line string of commands or JavaScript code
+        """
+        logger.info("Entering _execute_login_script")
+        
+        # Always treat login_script as raw Playwright code only.
+        lines = [line.strip().rstrip(';') for line in login_script.split('\n') if line.strip()]
+        if not lines:
+            raise ValueError("login_script is empty")
+
+        logger.info("Detected raw Playwright code, executing as native commands")
+
+        for idx, line in enumerate(lines, start=1):
+            try:
+                raw = re.sub(r'^await\s+', '', line)
+
+                # getByRole with fill/click
+                m_role = re.match(r"page\.getByRole\(['\"]([^'\"]+)['\"]\s*,\s*\{\s*name\s*:\s*['\"]([^'\"]+)['\"]\s*\}\s*\)\s*\.(fill|click)\(['\"]?(.*?)['\"]?\)$", raw)
+                if m_role:
+                    role, name, action, value = m_role.groups()
+                    target = page.get_by_role(role, name=name)
+                    if action == 'fill':
+                        await target.fill(value)
+                        logger.info(f"[{idx}] Raw role {role} name {name} fill -> {value}")
+                    else:
+                        await target.click()
+                        logger.info(f"[{idx}] Raw role {role} name {name} click")
+                    continue
+
+                # generic page.fill / page.click
+                m_method = re.match(r"page\.(fill|click)\(['\"](.+?)['\"](?:\s*,\s*['\"](.*)['\"])?\)$", raw)
+                if m_method:
+                    method, selector, value = m_method.groups()
+                    if method == 'fill':
+                        await page.fill(selector, value or '')
+                        logger.info(f"[{idx}] Raw page.fill {selector} -> {value}")
+                    else:
+                        await page.click(selector)
+                        logger.info(f"[{idx}] Raw page.click {selector}")
+                    continue
+
+                # waitForTimeout
+                m_wait = re.match(r"page\.waitForTimeout\((\d+)\)", raw)
+                if m_wait:
+                    wait_ms = int(m_wait.group(1))
+                    await page.wait_for_timeout(wait_ms)
+                    logger.info(f"[{idx}] Raw waitForTimeout {wait_ms} ms")
+                    continue
+
+                # page.goto with JS options object (typical Playwright JS)
+                m_goto = re.match(r"page\.goto\(['\"](.+?)['\"]\s*,\s*\{\s*waitUntil\s*:\s*['\"]([^'\"]+)['\"]\s*,\s*timeout\s*:\s*(\d+)\s*\}\)", raw)
+                if m_goto:
+                    url, wait_until, timeout = m_goto.groups()
+                    await page.goto(url, wait_until=wait_until, timeout=int(timeout))
+                    logger.info(f"[{idx}] Raw page.goto {url} with waitUntil={wait_until} timeout={timeout}")
+                    continue
+
+                # page.goto with Python-style kwargs in raw script
+                m_goto_py = re.match(r"page\.goto\(['\"](.+?)['\"]\s*,\s*wait_until\s*=\s*['\"]([^'\"]+)['\"]\s*,\s*timeout\s*=\s*(\d+)\s*\)", raw)
+                if m_goto_py:
+                    url, wait_until, timeout = m_goto_py.groups()
+                    await page.goto(url, wait_until=wait_until, timeout=int(timeout))
+                    logger.info(f"[{idx}] Raw page.goto {url} (pykw) wait_until={wait_until} timeout={timeout}")
+                    continue
+
+                # page.goto simple
+                m_goto_simple = re.match(r"page\.goto\(['\"](.+?)['\"]\)", raw)
+                if m_goto_simple:
+                    await page.goto(m_goto_simple.group(1), wait_until='networkidle', timeout=self.timeout)
+                    logger.info(f"[{idx}] Raw page.goto {m_goto_simple.group(1)}")
+                    continue
+
+                raise ValueError(f"Unsupported raw command: {line}")
+
+            except Exception as exc:
+                logger.error(f"Error executing raw Playwright command '{line}' at line {idx}: {exc}")
+                raise
+
+        # take debug screenshot in project root after script runs
+        # debug_path = Path.cwd() / "after scriptss.png"
+        # await page.screenshot(path=str(debug_path), full_page=True)
+        # logger.info(f"Debug screenshot after raw script saved: {debug_path}")
+
+        logger.info("Exiting _execute_login_script")
+    
     async def capture_screenshot(self, url: str, output_path: str, 
                                  viewport: Optional[Dict] = None,
                                  wait_for_selector: Optional[str] = None,
                                  full_page: bool = True,
                                  scroll_to_load: bool = True,
                                  wait_for_animations: bool = True,
-                                 dismiss_cookies: bool = True) -> str:
+                                 dismiss_cookies: bool = True,
+                                 login_script: Optional[str] = None) -> str:
         """
         Capture screenshot of a webpage with full content loading.
         
@@ -122,6 +216,21 @@ class WebsiteAnalyzer:
             # Navigate to URL and wait for initial load
             await page.goto(url, wait_until="networkidle", timeout=self.timeout)
             
+            # Execute login script if provided
+            if login_script:
+                await self._execute_login_script(page, login_script)
+
+                # Debug: screenshot immediately after login flow (before refetch)
+                # debug_path = Path(output_path).with_name(Path(output_path).stem + "_post_login.png")
+                # await page.screenshot(path=str(debug_path), full_page=full_page)
+                # logger.info(f"Debug screenshot after login script saved: {debug_path}")
+
+                # Re-open the target page after login (to capture authenticated state)
+                await page.goto(url, wait_until="networkidle", timeout=self.timeout)
+
+                # Final screenshot for comparison
+                await page.screenshot(path=output_path, full_page=full_page)
+
             # Wait for client-side frameworks to hydrate/render (React, Vue, Next.js, etc.)
             await self._wait_for_spa_hydration(page)
             
@@ -1246,7 +1355,8 @@ class WebsiteAnalyzer:
     async def analyze_website(self, url: str, 
                              output_dir: Path,
                              viewport: Optional[Dict] = None,
-                             wait_for_selector: Optional[str] = None) -> Dict:
+                             wait_for_selector: Optional[str] = None,
+                             login_script: Optional[str] = None) -> Dict:
         """
         Complete website analysis pipeline.
         
@@ -1275,7 +1385,8 @@ class WebsiteAnalyzer:
             viewport=viewport,
             wait_for_selector=wait_for_selector,
             full_page=True,  # Capture full scrollable page content
-            scroll_to_load=True
+            scroll_to_load=True,
+            login_script=login_script
         )
         
         # Extract DOM structure
@@ -1328,7 +1439,8 @@ class WebsiteAnalyzer:
 async def analyze_website_async(url: str, output_dir: Path, 
                                viewport: Optional[Dict] = None,
                                wait_for_selector: Optional[str] = None,
-                               timeout: int = 30000) -> Dict:
+                               timeout: int = 30000,
+                               login_script: Optional[str] = None) -> Dict:
     """
     Async helper function to analyze a website.
     
@@ -1347,5 +1459,6 @@ async def analyze_website_async(url: str, output_dir: Path,
             url, 
             output_dir, 
             viewport=viewport,
-            wait_for_selector=wait_for_selector
+            wait_for_selector=wait_for_selector,
+            login_script=login_script
         )
