@@ -379,7 +379,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                 <button
                   type="button"
                   onClick={() => setFigmaSource('link')}
-                  className={`px-4 py-2 rounded-lg border ${figmaSource === 'link' ? 'bg-primary-700 text-white border-primary-300' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'}`}
+                  className={`px-4 py-2 rounded-lg border ${figmaSource === 'link' ? 'bg-primary-950 text-white border-purple-400' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'}`}
                 >
                   Link & Token
                 </button>
@@ -387,7 +387,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                 <button
                   type="button"
                   onClick={() => setFigmaSource('upload')}
-                  className={`px-4 py-2 rounded-lg border ${figmaSource === 'upload' ? 'bg-primary-700 text-white border-primary-300' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'}`}
+                  className={`px-4 py-2 rounded-lg border ${figmaSource === 'upload' ? 'bg-primary-950 text-white border-purple-400' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'}`}
                 >
                   Upload
                 </button>
@@ -484,7 +484,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                 </>
               ) : (
                                 <div className="space-y-4">
-                  <div className="h-52 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50 flex flex-col items-center justify-center gap-3 px-6 py-4 text-center">
+                  <div className="h-44 rounded-xl border-2 border-dashed border-primary-980 bg-primary-940 flex flex-col items-center justify-center gap-3 px-6 py-4 text-center">
                     {uploadedImage ? (
                       <div className="w-full">
                         <div className="text-sm font-semibold text-gray-800">{uploadedImage.filename}</div>
@@ -502,7 +502,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                         <button
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
-                          className="px-5 py-2 text-sm font-semibold text-gray-800 bg-white border border-blue-200 rounded-lg shadow-sm hover:bg-blue-100 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="px-5 py-2 text-sm font-semibold text-gray-800 bg-white border border-purple-200 rounded-lg shadow-sm hover:bg-purple-100 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
                           disabled={uploadingImage}
                         >
                           {uploadingImage ? 'Uploading...' : 'Click to upload'}
@@ -598,7 +598,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
 
                     {enableLogin && (
                       <div className="pl-4 border-l-2 border-emerald-200">
-                        <label className="text-sm font-medium text-gray-700 mb-2 block">
+                        <label className="text-xs font-medium text-gray-700 mb-2 block">
                           Login Script
                         </label>
                         <textarea
@@ -613,7 +613,7 @@ await page.getByRole('button', { name: 'Sign in' }).click();
 await page.waitForTimeout(1500); 
 await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout: 30000 });
 `}
-                          rows={8}
+                          rows={7}
                           className="w-full px-4 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-100 transition-all outline-none text-gray-900 placeholder-gray-400 text-sm font-mono"
                           required
                         />
@@ -629,7 +629,7 @@ await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout
                 </>
               ) : (
                 <div className="space-y-4">
-                  <div className="h-52 rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50 flex flex-col items-center justify-center gap-3 px-6 py-4 text-center">
+                  <div className="h-44  rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50 flex flex-col items-center justify-center gap-3 px-6 py-4 text-center">
                     {uploadedWebsiteImage ? (
                       <div className="w-full">
                         <div className="text-sm font-semibold text-gray-800">{uploadedWebsiteImage.filename}</div>
