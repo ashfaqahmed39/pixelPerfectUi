@@ -55,7 +55,7 @@ async def create_comparison(
         process_comparison_job,
         job_id,
         request.figma_input.model_dump(),
-        request.website_url,
+        request.website_input.model_dump(),
         request.options.model_dump() if request.options else {},
         user_id,
         None,  # project_name
@@ -209,7 +209,7 @@ async def create_responsive_comparison(
         process_responsive_comparison,
         job_id,
         request.figma_input.model_dump(),
-        request.website_url,
+        request.website_input.model_dump(),
         [v.model_dump() for v in request.viewports],
         request.options.model_dump() if request.options else {},
         request.project_name,

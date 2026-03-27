@@ -31,6 +31,12 @@ class FigmaInput(BaseModel):
     node_id: Optional[str] = Field(None, description="Specific node/frame ID to compare")
 
 
+class WebsiteInput(BaseModel):
+    """Website input configuration."""
+    type: Literal["url", "file"] = Field(..., description="Input type for website")
+    value: str = Field(..., description="Website URL or file path")
+
+
 class ViewportConfig(BaseModel):
     """Viewport configuration for website capture."""
     width: int = Field(1920, ge=320, le=3840)
@@ -57,15 +63,14 @@ class ComparisonOptions(BaseModel):
 
 class WebsiteInput(BaseModel):
     """Website input configuration."""
-    url: HttpUrl = Field(..., description="Website URL to compare")
-    wait_for_selector: Optional[str] = Field(None, description="CSS selector to wait for before capture")
-    wait_timeout: Optional[int] = Field(5000, description="Wait timeout in milliseconds")
+    type: Literal["url", "file"] = Field(..., description="Input type for website")
+    value: str = Field(..., description="Website URL or file path")
 
 
 class ComparisonRequest(BaseModel):
     """Request model for comparison API."""
     figma_input: FigmaInput
-    website_url: str
+    website_input: WebsiteInput
     options: Optional[ComparisonOptions] = Field(default_factory=ComparisonOptions)
 
 
@@ -138,7 +143,7 @@ class ResponsiveViewport(BaseModel):
 class ResponsiveComparisonRequest(BaseModel):
     """Request model for responsive (multi-viewport) comparison."""
     figma_input: FigmaInput
-    website_url: str
+    website_input: WebsiteInput
     viewports: List[ResponsiveViewport] = Field(
         default=[
             ResponsiveViewport(name="mobile", width=375, height=667),
