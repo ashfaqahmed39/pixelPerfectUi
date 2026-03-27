@@ -50,7 +50,7 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
   const [containerWidth, setContainerWidth] = useState<number>(0)
   const [overlayOpacity, setOverlayOpacity] = useState(50)
   const [diffLoading, setDiffLoading] = useState(false)
-  const [diffThreshold, setDiffThreshold] = useState(30)
+  const [diffThreshold, setDiffThreshold] = useState(1)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [figmaImageError, setFigmaImageError] = useState(false)
   const [websiteImageError, setWebsiteImageError] = useState(false)
@@ -77,78 +77,85 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
       loaded++
       if (loaded < 2) return
       
-      // Use the larger dimensions
-      const width = Math.max(img1.width, img2.width)
-      const height = Math.max(img1.height, img2.height)
+      // Choose the common comparison area for both screenshots
+      const targetWidth = Math.min(img1.width, img2.width)
+      const targetHeight = Math.min(img1.height, img2.height)
+
+      if (targetWidth <= 0 || targetHeight <= 0) {
+        console.error('Invalid image dimensions for diff comparison', {
+          img1: { width: img1.width, height: img1.height },
+          img2: { width: img2.width, height: img2.height }
+        })
+        setDiffLoading(false)
+        return
+      }
+
+      canvas.width = targetWidth
+      canvas.height = targetHeight
       
-      canvas.width = width
-      canvas.height = height
-      
-      // Create temporary canvases for each image
+      // Normalize threshold to [0,1] and then to 0-255 channel distance
+      const t = Math.max(0, Math.min(1, threshold / 100))
+      const thresholdValue = Math.floor(t * 255)
+
       const tempCanvas1 = document.createElement('canvas')
       const tempCanvas2 = document.createElement('canvas')
-      tempCanvas1.width = width
-      tempCanvas1.height = height
-      tempCanvas2.width = width
-      tempCanvas2.height = height
+      tempCanvas1.width = targetWidth
+      tempCanvas1.height = targetHeight
+      tempCanvas2.width = targetWidth
+      tempCanvas2.height = targetHeight
       
       const tempCtx1 = tempCanvas1.getContext('2d')
       const tempCtx2 = tempCanvas2.getContext('2d')
       
       if (!tempCtx1 || !tempCtx2) return
-      
-      // Fill with white background and draw images
-      tempCtx1.fillStyle = '#ffffff'
-      tempCtx1.fillRect(0, 0, width, height)
-      tempCtx1.drawImage(img1, 0, 0)
-      
-      tempCtx2.fillStyle = '#ffffff'
-      tempCtx2.fillRect(0, 0, width, height)
-      tempCtx2.drawImage(img2, 0, 0)
-      
+
+      // Scale both screenshots to the same size before diff
+      tempCtx1.drawImage(img1, 0, 0, img1.width, img1.height, 0, 0, targetWidth, targetHeight)
+      tempCtx2.drawImage(img2, 0, 0, img2.width, img2.height, 0, 0, targetWidth, targetHeight)
+
       // Get image data
-      const data1 = tempCtx1.getImageData(0, 0, width, height)
-      const data2 = tempCtx2.getImageData(0, 0, width, height)
-      const diffData = ctx.createImageData(width, height)
-      
-      // Compare pixels
+      const data1 = tempCtx1.getImageData(0, 0, targetWidth, targetHeight)
+      const data2 = tempCtx2.getImageData(0, 0, targetWidth, targetHeight)
+      const diffData = ctx.createImageData(targetWidth, targetHeight)
+
       for (let i = 0; i < data1.data.length; i += 4) {
         const r1 = data1.data[i]
         const g1 = data1.data[i + 1]
         const b1 = data1.data[i + 2]
-        
+
         const r2 = data2.data[i]
         const g2 = data2.data[i + 1]
         const b2 = data2.data[i + 2]
-        
-        // Calculate color difference
-        const diff = Math.abs(r1 - r2) + Math.abs(g1 - g2) + Math.abs(b1 - b2)
-        
-        if (diff > threshold) {
-          // Calculate brightness to determine which image has more content
-          const brightness1 = (r1 + g1 + b1) / 3
-          const brightness2 = (r2 + g2 + b2) / 3
-          
-          if (brightness1 < brightness2) {
-            // Figma has darker/more content - show in RED
-            diffData.data[i] = 239     // R (red-500)
-            diffData.data[i + 1] = 68  // G
-            diffData.data[i + 2] = 68  // B
-            diffData.data[i + 3] = 255 // A
-          } else {
-            // Website has darker/more content - show in BLUE
-            diffData.data[i] = 59      // R (blue-500)
-            diffData.data[i + 1] = 130 // G
-            diffData.data[i + 2] = 246 // B
-            diffData.data[i + 3] = 255 // A
-          }
-        } else {
-          // Show matching areas in grayscale
-          const gray = Math.round((r1 + g1 + b1) / 3)
-          diffData.data[i] = gray
-          diffData.data[i + 1] = gray
-          diffData.data[i + 2] = gray
+
+        const isSame =
+          Math.abs(r1 - r2) < thresholdValue &&
+          Math.abs(g1 - g2) < thresholdValue &&
+          Math.abs(b1 - b2) < thresholdValue
+
+        if (isSame) {
+          // ✅ Match = white
+          diffData.data[i] = 255
+          diffData.data[i + 1] = 255
+          diffData.data[i + 2] = 255
           diffData.data[i + 3] = 255
+        } else {
+          const figmaBrightness = r1 + g1 + b1
+          const websiteBrightness = r2 + g2 + b2
+
+          if (figmaBrightness > websiteBrightness) {
+            // 🔴 Figma (red)
+            
+            diffData.data[i] = 0
+            diffData.data[i + 1] = 0
+            diffData.data[i + 2] = 255
+            diffData.data[i + 3] = 255
+          } else {
+            // 🔵 Website (blue)
+            diffData.data[i] = 255
+            diffData.data[i + 1] = 0
+            diffData.data[i + 2] = 0
+            diffData.data[i + 3] = 255
+          }
         }
       }
       
@@ -795,8 +802,8 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
                   <span className="text-xs text-gray-500 font-medium whitespace-nowrap">Low</span>
                   <input
                     type="range"
-                    min="5"
-                    max="100"
+                    min=".1"
+                    max="50"
                     value={diffThreshold}
                     onChange={(e) => setDiffThreshold(Number(e.target.value))}
                     className="w-full h-2 bg-gradient-to-r from-green-400 to-red-500 rounded-lg appearance-none cursor-pointer slider-thumb"
