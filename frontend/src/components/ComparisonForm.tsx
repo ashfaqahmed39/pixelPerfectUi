@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Play, Figma, Globe, Settings, Clock, Sparkles, Palette, Ruler, Type, ChevronDown, ChevronUp, Zap } from 'lucide-react'
 import { toast } from 'react-toastify'
 import axios from 'axios'
@@ -36,6 +36,28 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   const [enableLogin, setEnableLogin] = useState(false)
   const [loginScript, setLoginScript] = useState('')
 
+  const [figmaSource, setFigmaSource] = useState<'link' | 'upload'>('link')
+  const [uploadedImage, setUploadedImage] = useState<{
+    file_id: string
+    filename: string
+    upload_path: string
+    relative_path: string
+    file_type: string
+  } | null>(null)
+  const [uploadingImage, setUploadingImage] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const [websiteSource, setWebsiteSource] = useState<'url' | 'upload'>('url')
+  const [uploadedWebsiteImage, setUploadedWebsiteImage] = useState<{
+    file_id: string
+    filename: string
+    upload_path: string
+    relative_path: string
+    file_type: string
+  } | null>(null)
+  const [uploadingWebsiteImage, setUploadingWebsiteImage] = useState(false)
+  const websiteFileInputRef = useRef<HTMLInputElement>(null)
+
   // Extract node ID from Figma URL
   const extractNodeIdFromUrl = (url: string): string => {
     try {
@@ -45,6 +67,102 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
     } catch {
       return ''
     }
+  }
+
+  const handleImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/svg+xml']
+    const allowedExt = ['.png', '.jpg', '.jpeg', '.svg']
+    const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
+
+    if (!allowedTypes.includes(file.type) || !allowedExt.includes(ext)) {
+      toast.error('Please upload PNG, JPG, JPEG or SVG only')
+      return
+    }
+
+    if (file.size > 50 * 1024 * 1024) {
+      toast.error('File size must be lower than 50MB')
+      return
+    }
+
+    setUploadingImage(true)
+
+    const formData = new FormData()
+    formData.append('file', file)
+
+    try {
+      const res = await axios.post('/api/v1/upload/image', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+
+      setUploadedImage({
+        file_id: res.data.file_id,
+        filename: res.data.filename,
+        upload_path: res.data.upload_path,
+        relative_path: res.data.relative_path,
+        file_type: res.data.file_type,
+      })
+      toast.success('Image uploaded successfully')
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Upload failed')
+    } finally {
+      setUploadingImage(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+  }
+
+  const clearUploadedImage = () => {
+    setUploadedImage(null)
+  }
+
+  const handleWebsiteImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/svg+xml']
+    const allowedExt = ['.png', '.jpg', '.jpeg', '.svg']
+    const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
+
+    if (!allowedTypes.includes(file.type) || !allowedExt.includes(ext)) {
+      toast.error('Please upload PNG, JPG, JPEG or SVG only')
+      return
+    }
+
+    if (file.size > 50 * 1024 * 1024) {
+      toast.error('File size must be lower than 50MB')
+      return
+    }
+
+    setUploadingWebsiteImage(true)
+
+    const formData = new FormData()
+    formData.append('file', file)
+
+    try {
+      const res = await axios.post('/api/v1/upload/image', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+
+      setUploadedWebsiteImage({
+        file_id: res.data.file_id,
+        filename: res.data.filename,
+        upload_path: res.data.upload_path,
+        relative_path: res.data.relative_path,
+        file_type: res.data.file_type,
+      })
+      toast.success('Image uploaded successfully')
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Upload failed')
+    } finally {
+      setUploadingWebsiteImage(false)
+      if (websiteFileInputRef.current) websiteFileInputRef.current.value = ''
+    }
+  }
+
+  const clearUploadedWebsiteImage = () => {
+    setUploadedWebsiteImage(null)
   }
 
   // Auto-extract node ID when URL changes
@@ -75,40 +193,80 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
 
-    // Check if we have OAuth token or personal token
-    const needsToken = !hasOAuthToken || !useOAuth
-    if (!figmaUrl || (needsToken && !figmaToken) || !websiteUrl) {
-      toast.error('Please fill in all required fields')
-      return
+    if (websiteSource === 'url') {
+      if (!websiteUrl) {
+        toast.error('Please fill in the website URL')
+        return
+      }
+    } else {
+      if (!uploadedWebsiteImage) {
+        toast.error('Please upload a website screenshot before starting comparison')
+        return
+      }
+    }
+
+    if (figmaSource === 'link') {
+      const needsToken = !hasOAuthToken || !useOAuth
+      if (!figmaUrl || (needsToken && !figmaToken)) {
+        toast.error('Please fill in Figma link and token information')
+        return
+      }
+    } else {
+      if (!uploadedImage) {
+        toast.error('Please upload a design image before starting comparison')
+        return
+      }
     }
 
     setLoading(true)
 
     try {
-      // Get the access token - either from OAuth or personal token
-      let accessToken = figmaToken
-      if (hasOAuthToken && useOAuth) {
-        try {
-          const tokenResponse = await axios.get('/api/v1/oauth/token')
-          accessToken = tokenResponse.data.access_token
-        } catch (err) {
-          // Fall back to personal token if OAuth fails
-          if (!figmaToken) {
-            toast.error('OAuth token expired. Please reconnect or use a personal token.')
-            setLoading(false)
-            return
+      let figmaInput: any
+
+      if (figmaSource === 'link') {
+        let accessToken = figmaToken
+        if (hasOAuthToken && useOAuth) {
+          try {
+            const tokenResponse = await axios.get('/api/v1/oauth/token')
+            accessToken = tokenResponse.data.access_token
+          } catch (err) {
+            if (!figmaToken) {
+              toast.error('OAuth token expired. Please reconnect or use a personal token.')
+              setLoading(false)
+              return
+            }
           }
+        }
+
+        figmaInput = {
+          type: 'url',
+          value: figmaUrl,
+          access_token: accessToken,
+          ...(figmaNodeId && { node_id: figmaNodeId }),
+        }
+      } else {
+        figmaInput = {
+          type: 'file',
+          value: uploadedImage?.relative_path || uploadedImage?.upload_path,
+        }
+      }
+
+      let websiteInput: any
+      if (websiteSource === 'url') {
+        websiteInput = {
+          type: 'url',
+          value: websiteUrl,
+        }
+      } else {
+        websiteInput = {
+          type: 'file',
+          value: uploadedWebsiteImage?.relative_path || uploadedWebsiteImage?.upload_path,
         }
       }
 
       const response = await axios.post('/api/v1/compare', {
-        figma_input: {
-          type: 'url',
-          value: figmaUrl,
-          access_token: accessToken,
-          node_id: figmaNodeId || undefined,
-        },
-        website_url: websiteUrl,
+        figma_input: figmaInput,
+        website_input: websiteInput,
         options: {
           viewport: {
             width: parseInt(viewportWidth),
@@ -214,92 +372,153 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                 </div>
                 <div>
                   <h3 className="font-semibold text-gray-900">Figma Design</h3>
-                  <p className="text-xs text-gray-500">Paste your Figma file or frame URL</p>
                 </div>
               </div>
 
-              <div className="relative">
-                <input
-                  type="url"
-                  value={figmaUrl}
-                  onChange={(e) => setFigmaUrl(e.target.value)}
-                  placeholder="https://www.figma.com/design/ABC123/Design-Name?node-id=123-456"
-                  className="w-full px-4 py-3.5 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-primary-500 focus:bg-white focus:ring-4 focus:ring-primary-100 transition-all outline-none text-gray-900 placeholder-gray-400"
-                  required
-                />
+              <div className="flex gap-2 mb-4 text-sm">
+                <button
+                  type="button"
+                  onClick={() => setFigmaSource('link')}
+                  className={`px-4 py-2 rounded-lg border ${figmaSource === 'link' ? 'bg-primary-700 text-white border-primary-300' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'}`}
+                >
+                  Link & Token
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setFigmaSource('upload')}
+                  className={`px-4 py-2 rounded-lg border ${figmaSource === 'upload' ? 'bg-primary-700 text-white border-primary-300' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'}`}
+                >
+                  Upload
+                </button>
               </div>
 
-              {/* Node ID input */}
-              <div className="pl-4 border-l-2 border-gray-200">
-                <label className="text-sm font-medium text-gray-600 mb-2 block flex items-center gap-2">
-                  <span>Frame/Node ID</span>
-                  <span className="px-2 py-0.5 bg-amber-100 text-amber-700 text-xs rounded-full">Recommended for large files</span>
-                </label>
-                <input
-                  type="text"
-                  value={figmaNodeId}
-                  onChange={(e) => setFigmaNodeId(e.target.value)}
-                  placeholder="e.g., 4614-49797 (auto-extracted from URL)"
-                  className="w-full px-4 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-primary-500 focus:bg-white focus:ring-4 focus:ring-primary-100 transition-all outline-none text-gray-900 placeholder-gray-400 text-sm"
-                />
-                <p className="text-xs text-gray-500 mt-2 flex items-start gap-1.5">
-                  <span className="text-amber-500">💡</span>
-                  <span>Specify a node ID to compare only that frame. Auto-extracted from URL if present.</span>
-                </p>
-              </div>
-
-              {/* Token input */}
-              {hasOAuthToken ? (
-                <div className="space-y-3 pl-4 border-l-2 border-gray-200">
-                  <label className="flex items-center gap-3 cursor-pointer group">
-                    <div className="relative">
-                      <input
-                        type="checkbox"
-                        id="useOAuth"
-                        checked={useOAuth}
-                        onChange={(e) => setUseOAuth(e.target.checked)}
-                        className="sr-only peer"
-                      />
-                      <div className="w-10 h-6 bg-gray-200 rounded-full peer-checked:bg-primary-600 transition-colors"></div>
-                      <div className="absolute left-1 top-1 w-4 h-4 bg-white rounded-full shadow peer-checked:translate-x-4 transition-transform"></div>
-                    </div>
-                    <span className="text-sm text-gray-700 group-hover:text-gray-900">
-                      Use OAuth token <span className="text-green-600 font-medium">(Connected ✓)</span>
-                    </span>
-                  </label>
-                  {!useOAuth && (
+              {figmaSource === 'link' ? (
+                <>
+                  <div className="relative">
+                    <p className="text-xs text-gray-800 mt-2 flex items-start gap-1.5 relative mb-2">
+                      <span>Paste your Figma file or frame URL</span>
+                    </p>
                     <input
-                      type="text"
-                      value={figmaToken}
-                      onChange={(e) => setFigmaToken(e.target.value)}
-                      placeholder="Figma API Token (personal token)"
-                      className="w-full px-4 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-primary-500 focus:bg-white focus:ring-4 focus:ring-primary-100 transition-all outline-none text-gray-900 placeholder-gray-400"
+                      type="url"
+                      value={figmaUrl}
+                      onChange={(e) => setFigmaUrl(e.target.value)}
+                      placeholder="https://www.figma.com/design/ABC123/Design-Name?node-id=123-456"
+                      className="w-full px-4 py-3.5 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-primary-500 focus:bg-white focus:ring-4 focus:ring-primary-100 transition-all outline-none text-gray-900 placeholder-gray-400"
                       required
                     />
+                  </div>
+
+                  <div className="pl-4 border-l-2 border-gray-200">
+                    <label className="text-sm font-medium text-gray-600 mb-2 block flex items-center gap-2">
+                      <span>Frame/Node ID</span>
+                      <span className="px-2 py-0.5 bg-amber-100 text-amber-700 text-xs rounded-full">Recommended for large files</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={figmaNodeId}
+                      onChange={(e) => setFigmaNodeId(e.target.value)}
+                      placeholder="e.g., 4614-49797 (auto-extracted from URL)"
+                      className="w-full px-4 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-primary-500 focus:bg-white focus:ring-4 focus:ring-primary-100 transition-all outline-none text-gray-900 placeholder-gray-400 text-sm"
+                    />
+                    <p className="text-xs text-gray-500 mt-2 flex items-start gap-1.5">
+                      <span className="text-amber-500">💡</span>
+                      <span>Specify a node ID to compare only that frame. Auto-extracted from URL if present.</span>
+                    </p>
+                  </div>
+
+                  {/* Token input */}
+                  {hasOAuthToken ? (
+                    <div className="space-y-3 pl-4 border-l-2 border-gray-200">
+                      <label className="flex items-center gap-3 cursor-pointer group">
+                        <div className="relative">
+                          <input
+                            type="checkbox"
+                            id="useOAuth"
+                            checked={useOAuth}
+                            onChange={(e) => setUseOAuth(e.target.checked)}
+                            className="sr-only peer"
+                          />
+                          <div className="w-10 h-6 bg-gray-200 rounded-full peer-checked:bg-primary-600 transition-colors"></div>
+                          <div className="absolute left-1 top-1 w-4 h-4 bg-white rounded-full shadow peer-checked:translate-x-4 transition-transform"></div>
+                        </div>
+                        <span className="text-sm text-gray-700 group-hover:text-gray-900">
+                          Use OAuth token <span className="text-green-600 font-medium">(Connected ✓)</span>
+                        </span>
+                      </label>
+                      {!useOAuth && (
+                        <input
+                          type="text"
+                          value={figmaToken}
+                          onChange={(e) => setFigmaToken(e.target.value)}
+                          placeholder="Figma API Token (personal token)"
+                          className="w-full px-4 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-primary-500 focus:bg-white focus:ring-4 focus:ring-primary-100 transition-all outline-none text-gray-900 placeholder-gray-400"
+                          required
+                        />
+                      )}
+                    </div>
+                  ) : (
+                    <div className="pl-4 border-l-2 border-gray-200">
+                      <input
+                        type="text"
+                        value={figmaToken}
+                        onChange={(e) => setFigmaToken(e.target.value)}
+                        placeholder="Figma API Token"
+                        className="w-full px-4 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-primary-500 focus:bg-white focus:ring-4 focus:ring-primary-100 transition-all outline-none text-gray-900 placeholder-gray-400"
+                        required
+                      />
+                      <p className="text-xs text-gray-500 mt-2">
+                        Get your token from{' '}
+                        <a
+                          href="https://www.figma.com/developers/api#access-tokens"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-primary-600 hover:text-primary-700 font-medium hover:underline"
+                        >
+                          Figma Developers
+                        </a>
+                        {' '}or connect with OAuth above.
+                      </p>
+                    </div>
                   )}
-                </div>
+                </>
               ) : (
-                <div className="pl-4 border-l-2 border-gray-200">
-                  <input
-                    type="text"
-                    value={figmaToken}
-                    onChange={(e) => setFigmaToken(e.target.value)}
-                    placeholder="Figma API Token"
-                    className="w-full px-4 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-primary-500 focus:bg-white focus:ring-4 focus:ring-primary-100 transition-all outline-none text-gray-900 placeholder-gray-400"
-                    required
-                  />
-                  <p className="text-xs text-gray-500 mt-2">
-                    Get your token from{' '}
-                    <a
-                      href="https://www.figma.com/developers/api#access-tokens"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-primary-600 hover:text-primary-700 font-medium hover:underline"
-                    >
-                      Figma Developers
-                    </a>
-                    {' '}or connect with OAuth above.
-                  </p>
+                                <div className="space-y-4">
+                  <div className="h-52 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50 flex flex-col items-center justify-center gap-3 px-6 py-4 text-center">
+                    {uploadedImage ? (
+                      <div className="w-full">
+                        <div className="text-sm font-semibold text-gray-800">{uploadedImage.filename}</div>
+                        <div className="text-xs text-gray-600 mb-3">{uploadedImage.file_type}</div>
+                        <button
+                          type="button"
+                          onClick={clearUploadedImage}
+                          className="px-4 py-2 text-xs font-medium bg-red-100 text-red-700 rounded-lg"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="px-5 py-2 text-sm font-semibold text-gray-800 bg-white border border-blue-200 rounded-lg shadow-sm hover:bg-blue-100 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                          disabled={uploadingImage}
+                        >
+                          {uploadingImage ? 'Uploading...' : 'Click to upload'}
+                        </button>
+                        <p className="text-sm font-medium text-gray-700">or drag and drop</p>
+                        <p className="text-xs text-gray-600">PNG / JPG / JPEG / SVG (max 50MB)</p>
+                      </>
+                    )}
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/jpg,image/svg+xml"
+                      className="hidden"
+                      onChange={handleImageUpload}
+                    />
+                  </div>
                 </div>
               )}
             </div>
@@ -310,7 +529,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                 <div className="w-full border-t border-gray-200"></div>
               </div>
               <div className="relative flex justify-center">
-                <span className="px-4 bg-white text-gray-400 text-sm">compare with</span>
+                <span className="px-4 bg-white text-gray-500 text-xl font-medium">COMPARE WITH</span>
               </div>
             </div>
 
@@ -321,155 +540,256 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                   <Globe className="w-5 h-5 text-white" />
                 </div>
                 <div>
-                  <h3 className="font-semibold text-gray-900">Website URL</h3>
-                  <p className="text-xs text-gray-500">Enter the live website to compare against</p>
+                  <h3 className="font-semibold text-gray-900">Website</h3>
                 </div>
               </div>
 
-              <input
-                type="url"
-                value={websiteUrl}
-                onChange={(e) => setWebsiteUrl(e.target.value)}
-                placeholder="https://example.com"
-                className="w-full px-4 py-3.5 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-100 transition-all outline-none text-gray-900 placeholder-gray-400"
-                required
-              />
+              <div className="flex gap-2 mb-4 text-sm">
+                <button
+                  type="button"
+                  onClick={() => setWebsiteSource('url')}
+                  className={`px-4 py-2 rounded-lg border ${websiteSource === 'url' ? 'bg-emerald-700 text-white border-emerald-100' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'}`}
+                >
+                  Website
+                </button>
 
-              {/* Private Login Section */}
-              <div className="space-y-3">
-                <label className="flex items-center gap-3 cursor-pointer group">
+                <button
+                  type="button"
+                  onClick={() => setWebsiteSource('upload')}
+                  className={`px-4 py-2 rounded-lg border ${websiteSource === 'upload' ? 'bg-emerald-700 text-white border-emerald-100' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'}`}
+                >
+                  Upload
+                </button>
+              </div>
+
+              {websiteSource === 'url' ? (
+                <>
                   <div className="relative">
+                    <p className="text-xs text-gray-800 mt-2 flex items-start gap-1.5 relative mb-2">
+                      <span>Enter the live website to compare against</span>
+                    </p>
                     <input
-                      type="checkbox"
-                      checked={enableLogin}
-                      onChange={(e) => setEnableLogin(e.target.checked)}
-                      className="sr-only peer"
+                      type="url"
+                      value={websiteUrl}
+                      onChange={(e) => setWebsiteUrl(e.target.value)}
+                      placeholder="https://example.com"
+                      className="w-full px-4 py-3.5 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-100 transition-all outline-none text-gray-900 placeholder-gray-400"
+                      required
                     />
-                    <div className="w-10 h-6 bg-gray-200 rounded-full peer-checked:bg-emerald-500 transition-colors"></div>
-                    <div className="absolute left-1 top-1 w-4 h-4 bg-white rounded-full shadow peer-checked:translate-x-4 transition-transform"></div>
                   </div>
-                  <span className="text-sm text-gray-700 group-hover:text-gray-900">
-                    Add private facing login
-                  </span>
-                </label>
 
-                {enableLogin && (
-                  <div className="pl-4 border-l-2 border-emerald-200">
-                    <label className="text-sm font-medium text-gray-700 mb-2 block">
-                      Login Script
+                  {/* Private Login Section */}
+                  <div className="space-y-3">
+                    <label className="flex items-center gap-3 cursor-pointer group">
+                      <div className="relative">
+                        <input
+                          type="checkbox"
+                          checked={enableLogin}
+                          onChange={(e) => setEnableLogin(e.target.checked)}
+                          className="sr-only peer"
+                        />
+                        <div className="w-10 h-6 bg-gray-200 rounded-full peer-checked:bg-emerald-500 transition-colors"></div>
+                        <div className="absolute left-1 top-1 w-4 h-4 bg-white rounded-full shadow peer-checked:translate-x-4 transition-transform"></div>
+                      </div>
+                      <span className="text-sm text-gray-700 group-hover:text-gray-900">
+                        Add private facing login
+                      </span>
                     </label>
-                    <textarea
-                      value={loginScript}
-                      onChange={(e) => setLoginScript(e.target.value)}
-                      placeholder={`Example:
+
+                    {enableLogin && (
+                      <div className="pl-4 border-l-2 border-emerald-200">
+                        <label className="text-sm font-medium text-gray-700 mb-2 block">
+                          Login Script
+                        </label>
+                        <textarea
+                          value={loginScript}
+                          onChange={(e) => setLoginScript(e.target.value)}
+                          placeholder={`Example Code:
 await page.getByRole('textbox', { name: 'Email' }).click();
 await page.getByRole('textbox', { name: 'Email' }).fill('test@gmail.com');
 await page.getByRole('textbox', { name: 'Password' }).click();
 await page.getByRole('textbox', { name: 'Password' }).fill('yourPasswordHere');
 await page.getByRole('button', { name: 'Sign in' }).click();
 await page.waitForTimeout(1500); 
-await page.goto('http://yourWebsite/dashboard', { waitUntil: 'networkidle', timeout: 30000 });
+await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout: 30000 });
 `}
-                      rows={8}
-                      className="w-full px-4 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-100 transition-all outline-none text-gray-900 placeholder-gray-400 text-sm font-mono"
-                      required
-                    />
-                    <p className="text-xs text-gray-500 mt-2">
-                      Use simple commands (fill/click/wait/goto) or paste raw Playwright JavaScript code. The system will automatically detect the format.
-                    </p>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Advanced Settings */}
-            <div className="border border-gray-200 rounded-xl overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setShowAdvanced(!showAdvanced)}
-                className="w-full flex items-center justify-between px-4 py-3 bg-gray-50 hover:bg-gray-100 transition-colors"
-              >
-                <div className="flex items-center gap-3">
-                  <Settings className="w-5 h-5 text-gray-500" />
-                  <span className="font-medium text-gray-700">Advanced Settings</span>
-                </div>
-                {showAdvanced ? (
-                  <ChevronUp className="w-5 h-5 text-gray-400" />
-                ) : (
-                  <ChevronDown className="w-5 h-5 text-gray-400" />
-                )}
-              </button>
-
-              {showAdvanced && (
-                <div className="p-4 bg-white border-t border-gray-200 space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="text-sm font-medium text-gray-700 mb-2 block">
-                        Viewport Width
-                      </label>
-                      <input
-                        type="number"
-                        value={viewportWidth}
-                        onChange={(e) => setViewportWidth(e.target.value)}
-                        className="w-full px-4 py-2.5 bg-gray-50 border-2 border-gray-200 rounded-lg focus:border-primary-500 focus:bg-white transition-all outline-none"
-                        min="320"
-                        max="3840"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-sm font-medium text-gray-700 mb-2 block">
-                        Viewport Height
-                      </label>
-                      <input
-                        type="number"
-                        value={viewportHeight}
-                        onChange={(e) => setViewportHeight(e.target.value)}
-                        className="w-full px-4 py-2.5 bg-gray-50 border-2 border-gray-200 rounded-lg focus:border-primary-500 focus:bg-white transition-all outline-none"
-                        min="240"
-                        max="2160"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="text-sm font-medium text-gray-700 mb-2 block">
-                      Comparison Mode
-                    </label>
-                    <select
-                      value={comparisonMode}
-                      onChange={(e) => setComparisonMode(e.target.value)}
-                      className="w-full px-4 py-2.5 bg-gray-50 border-2 border-gray-200 rounded-lg focus:border-primary-500 focus:bg-white transition-all outline-none cursor-pointer"
-                    >
-                      <option value="hybrid">Hybrid (Recommended)</option>
-                      <option value="structural">Structural Only</option>
-                      <option value="visual">Visual Only</option>
-                    </select>
-                  </div>
-
-                  <div className="flex items-center gap-3 p-3 bg-amber-50 border border-amber-100 rounded-lg">
-                    <div className="relative flex items-start">
-                      <div className="flex items-center h-5">
-                        <input
-                          id="forceRefresh"
-                          type="checkbox"
-                          checked={forceRefresh}
-                          onChange={(e) => setForceRefresh(e.target.checked)}
-                          className="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500 focus:ring-2"
+                          rows={8}
+                          className="w-full px-4 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-100 transition-all outline-none text-gray-900 placeholder-gray-400 text-sm font-mono"
+                          required
                         />
-                      </div>
-                      <div className="ml-3 text-sm">
-                        <label htmlFor="forceRefresh" className="font-medium text-gray-700 block">
-                          Force Refresh Data
-                        </label>
-                        <p className="text-gray-500 text-xs mt-0.5">
-                          Bypasses the 7-day cache and fetches fresh data from Figma. Slower but ensures latest design.
+                        <p className="text-xs text-gray-500 mt-2">
+                          INSTRUCTION:Download Playwright CRX web extension then record to get the automatic JS code.
+                        </p>
+                        <p className="text-xs text-gray-500 mt-2">
+                          Use simple commands (fill/click/wait/goto) or paste raw Playwright JavaScript code. The system will automatically detect the format.
                         </p>
                       </div>
-                    </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-4">
+                  <div className="h-52 rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50 flex flex-col items-center justify-center gap-3 px-6 py-4 text-center">
+                    {uploadedWebsiteImage ? (
+                      <div className="w-full">
+                        <div className="text-sm font-semibold text-gray-800">{uploadedWebsiteImage.filename}</div>
+                        <div className="text-xs text-gray-600 mb-3">{uploadedWebsiteImage.file_type}</div>
+                        <button
+                          type="button"
+                          onClick={clearUploadedWebsiteImage}
+                          className="px-4 py-2 text-xs font-medium bg-red-100 text-red-700 rounded-lg"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => websiteFileInputRef.current?.click()}
+                          className="px-5 py-2 text-sm font-semibold text-gray-800 bg-white border border-emerald-200 rounded-lg shadow-sm hover:bg-emerald-100 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                          disabled={uploadingWebsiteImage}
+                        >
+                          {uploadingWebsiteImage ? 'Uploading...' : 'Click to upload'}
+                        </button>
+                        <p className="text-sm font-medium text-gray-700">or drag and drop</p>
+                        <p className="text-xs text-gray-600">PNG / JPG / JPEG / SVG (max 50MB)</p>
+                      </>
+                    )}
+                    <input
+                      ref={websiteFileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/jpg,image/svg+xml"
+                      className="hidden"
+                      onChange={handleWebsiteImageUpload}
+                    />
                   </div>
                 </div>
               )}
             </div>
+
+            {/* Advanced Settings */}
+            <div className="border border-gray-200 rounded-xl overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanced(!showAdvanced)}
+                  className="w-full flex items-center justify-between px-4 py-3 bg-gray-50 hover:bg-gray-100 transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <Settings className="w-5 h-5 text-gray-500" />
+                    <span className="font-medium text-gray-700">Advanced Settings</span>
+                  </div>
+                  {showAdvanced ? (
+                    <ChevronUp className="w-5 h-5 text-gray-400" />
+                  ) : (
+                    <ChevronDown className="w-5 h-5 text-gray-400" />
+                  )}
+                </button>
+
+                {showAdvanced && (
+                  websiteSource === 'url' ? (
+                    <div className="p-4 bg-white border-t border-gray-200 space-y-4">
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <label className="text-sm font-medium text-gray-700 mb-2 block">
+                            Viewport Width
+                          </label>
+                          <input
+                            type="number"
+                            value={viewportWidth}
+                            onChange={(e) => setViewportWidth(e.target.value)}
+                            className="w-full px-4 py-2.5 bg-gray-50 border-2 border-gray-200 rounded-lg focus:border-primary-500 focus:bg-white transition-all outline-none"
+                            min="320"
+                            max="3840"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-sm font-medium text-gray-700 mb-2 block">
+                            Viewport Height
+                          </label>
+                          <input
+                            type="number"
+                            value={viewportHeight}
+                            onChange={(e) => setViewportHeight(e.target.value)}
+                            className="w-full px-4 py-2.5 bg-gray-50 border-2 border-gray-200 rounded-lg focus:border-primary-500 focus:bg-white transition-all outline-none"
+                            min="240"
+                            max="2160"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="text-sm font-medium text-gray-700 mb-2 block">
+                          Comparison Mode
+                        </label>
+                        <select
+                          value={comparisonMode}
+                          onChange={(e) => setComparisonMode(e.target.value)}
+                          className="w-full px-4 py-2.5 bg-gray-50 border-2 border-gray-200 rounded-lg focus:border-primary-500 focus:bg-white transition-all outline-none cursor-pointer"
+                        >
+                          <option value="hybrid">Hybrid (Recommended)</option>
+                          <option value="structural">Structural Only</option>
+                          <option value="visual">Visual Only</option>
+                        </select>
+                      </div>
+
+                      {figmaSource === 'link' && (
+                        <div className="flex items-center gap-3 p-3 bg-amber-50 border border-amber-100 rounded-lg">
+                          <div className="relative flex items-start">
+                            <div className="flex items-center h-5">
+                              <input
+                                id="forceRefresh"
+                                type="checkbox"
+                                checked={forceRefresh}
+                                onChange={(e) => setForceRefresh(e.target.checked)}
+                                className="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500 focus:ring-2"
+                              />
+                            </div>
+                            <div className="ml-3 text-sm">
+                              <label htmlFor="forceRefresh" className="font-medium text-gray-700 block">
+                                Force Refresh Data
+                              </label>
+                              <p className="text-gray-500 text-xs mt-0.5">
+                                Bypasses the 7-day cache and fetches fresh data from the website. Slower but ensures latest content.
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="p-4 bg-white border-t border-gray-200 space-y-4">
+                      {figmaSource === 'link' ? (
+                        <div className="flex items-center gap-3 p-3 bg-amber-50 border border-amber-100 rounded-lg">
+                          <div className="relative flex items-start">
+                            <div className="flex items-center h-5">
+                              <input
+                                id="forceRefresh"
+                                type="checkbox"
+                                checked={forceRefresh}
+                                onChange={(e) => setForceRefresh(e.target.checked)}
+                                className="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500 focus:ring-2"
+                              />
+                            </div>
+                            <div className="ml-3 text-sm">
+                              <label htmlFor="forceRefresh" className="font-medium text-gray-700 block">
+                                Force Refresh Data
+                              </label>
+                              <p className="text-gray-500 text-xs mt-0.5">
+                                Bypasses the 7-day cache and fetches fresh data from the website. Slower but ensures latest content.
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-gray-600">
+                          Advanced settings are only available when Figma Design is set to "Link & Token" mode.
+                        </p>
+                      )}
+                    </div>
+                  )
+                )}
+              </div>
 
             {/* Submit Button */}
             <button

@@ -1,6 +1,6 @@
 """Comparison endpoints for Figma-Website comparison."""
 
-from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends, UploadFile, File
 from typing import Optional
 import uuid
 import logging
@@ -55,7 +55,7 @@ async def create_comparison(
         process_comparison_job,
         job_id,
         request.figma_input.model_dump(),
-        request.website_url,
+        request.website_input.model_dump(),
         request.options.model_dump() if request.options else {},
         user_id,
         None,  # project_name
@@ -69,6 +69,47 @@ async def create_comparison(
         progress_url=f"/api/v1/progress/{job_id}",
         report_url=f"/api/v1/report/{job_id}"
     )
+
+
+ALLOWED_IMAGE_TYPES = {"image/png", "image/jpeg", "image/svg+xml"}
+ALLOWED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".svg"}
+
+
+@router.post("/upload/image")
+async def upload_image(file: UploadFile = File(...)) -> dict:
+    """Upload design image file for Figma upload mode."""
+    if file.content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="Invalid file type. Allowed: PNG, JPEG, JPG, SVG")
+
+    extension = Path(file.filename).suffix.lower()
+    if extension not in ALLOWED_EXTENSIONS:
+        raise HTTPException(status_code=400, detail="Invalid file extension. Allowed: .png, .jpg, .jpeg, .svg")
+
+    content = await file.read()
+    max_size = settings.MAX_UPLOAD_SIZE
+    if len(content) > max_size:
+        raise HTTPException(status_code=400, detail=f"File too large. Max {max_size/(1024*1024):.1f} MB")
+
+    upload_folder = Path(settings.UPLOAD_DIR) / "images"
+    upload_folder.mkdir(parents=True, exist_ok=True)
+
+    image_id = str(uuid.uuid4())
+    filename = f"{image_id}{extension}"
+    target_path = upload_folder / filename
+
+    with open(target_path, "wb") as f:
+        f.write(content)
+
+    return {
+        "success": True,
+        "file_id": image_id,
+        "filename": file.filename,
+        "file_type": file.content_type,
+        "file_size": len(content),
+        "upload_path": str(target_path),
+        "relative_path": f"uploads/images/{filename}",
+        "message": "Image uploaded successfully"
+    }
 
 
 @router.get("/report/{job_id}", response_model=DiffReport)
@@ -168,7 +209,7 @@ async def create_responsive_comparison(
         process_responsive_comparison,
         job_id,
         request.figma_input.model_dump(),
-        request.website_url,
+        request.website_input.model_dump(),
         [v.model_dump() for v in request.viewports],
         request.options.model_dump() if request.options else {},
         request.project_name,

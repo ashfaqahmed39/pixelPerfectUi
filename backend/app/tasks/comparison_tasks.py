@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 from typing import Optional, List, Dict
 import json
+import shutil
 
 from app.models.schemas import ProgressUpdate, DiffReport
 from app.services.figma_extractor import FigmaExtractor
@@ -57,7 +58,7 @@ def _extract_figma_viewport(figma_data: Dict) -> Optional[Dict]:
 async def process_comparison_job(
     job_id: str,
     figma_input: dict,
-    website_url: str,
+    website_input: dict,
     options: dict,
     user_id: Optional[str] = None,
     project_name: Optional[str] = None,
@@ -69,7 +70,7 @@ async def process_comparison_job(
     Args:
         job_id: Unique job identifier
         figma_input: Figma input configuration
-        website_url: Website URL
+        website_input: Website input configuration
         options: Comparison options
         user_id: User ID for privacy
     """
@@ -80,16 +81,25 @@ async def process_comparison_job(
             job_id=job_id,
             status="processing",
             progress=5,
-            message="Step 1 of 4: Validating website URL...",
+            message="Step 1 of 4: Validating inputs...",
             current_step="validation"
         ))
         
-        # Validate website URL before proceeding
-        is_valid, validation_error = validate_url(website_url, check_dns=True)
-        if not is_valid:
-            raise ValueError(f"Invalid website URL: {validation_error}")
-        
-        logger.info(f"Website URL validation passed: {website_url}")
+        # Validate inputs based on type
+        if website_input["type"] == "url":
+            is_valid, validation_error = validate_url(website_input["value"], check_dns=True)
+            if not is_valid:
+                raise ValueError(f"Invalid website URL: {validation_error}")
+            logger.info(f"Website URL validation passed: {website_input['value']}")
+        elif website_input["type"] == "file":
+            source_path = Path(website_input["value"])
+            if not source_path.is_absolute():
+                source_path = Path.cwd() / source_path
+            if not source_path.exists():
+                raise FileNotFoundError(f"Uploaded website image not found: {source_path}")
+            logger.info(f"Website image validation passed: {source_path}")
+        else:
+            raise ValueError(f"Unsupported website_input type: {website_input['type']}. Supported: 'url' and 'file'.")
         
         output_dir = Path(settings.OUTPUT_DIR) / job_id
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -98,7 +108,7 @@ async def process_comparison_job(
         history_db.save_comparison(
             job_id=job_id,
             figma_url=figma_input.get("value", ""),
-            website_url=website_url,
+            website_url=website_input.get("value", "") if website_input["type"] == "url" else f"file://{website_input['value']}",
             viewport=viewport,
             viewport_name="desktop",
             project_name=project_name,
@@ -114,7 +124,7 @@ async def process_comparison_job(
         ))
         
         figma_extractor = FigmaExtractor()
-        
+
         if figma_input["type"] == "url":
             figma_data = figma_extractor.extract_from_url(
                 figma_url=figma_input["value"],
@@ -122,11 +132,34 @@ async def process_comparison_job(
                 node_id=figma_input.get("node_id"),
                 output_dir=output_dir / "figma"
             )
+
+        elif figma_input["type"] == "file":
+            source_path = Path(figma_input["value"])
+            if not source_path.is_absolute():
+                source_path = Path.cwd() / source_path
+
+            if not source_path.exists():
+                raise FileNotFoundError(f"Uploaded Figma image not found: {source_path}")
+
+            figma_dir = output_dir / "figma"
+            figma_dir.mkdir(parents=True, exist_ok=True)
+
+            target_path = figma_dir / source_path.name
+            shutil.copy2(source_path, target_path)
+
+            figma_data = {
+                "file_key": "uploaded",
+                "file_name": source_path.name,
+                "design_tokens": [],
+                "image_exports": {"uploaded": str(target_path)},
+                "metadata": {"source": "upload"}
+            }
+
         else:
             from fastapi import HTTPException
             raise HTTPException(
                 status_code=400,
-                detail="Only 'url' input type is currently supported"
+                detail="Unsupported figma_input type. Supported: 'url' and 'file'."
             )
         
         await asyncio.sleep(1)  # Allow user to read the message
@@ -136,32 +169,53 @@ async def process_comparison_job(
             message="Step 2 of 4: Capturing website screenshot...", current_step="website_capture"
         ))
         
-        viewport = options.get("viewport", {})
-        if not viewport or not viewport.get("width"):
-            figma_viewport = _extract_figma_viewport(figma_data)
-            if figma_viewport:
-                viewport = figma_viewport
-                logger.info(f"Using Figma frame dimensions as viewport: {viewport['width']}x{viewport['height']}")
-        
-        if not viewport or not viewport.get("width"):
-            viewport = {"width": settings.DEFAULT_VIEWPORT_WIDTH, "height": settings.DEFAULT_VIEWPORT_HEIGHT}
-        
-        # Capture website with retry mechanism for network errors
-        try:
-            website_data = await retry_async(
-                analyze_website_async,
-                url=website_url,
-                output_dir=output_dir / "website",
-                viewport=viewport,
-                timeout=settings.PLAYWRIGHT_TIMEOUT,
-                login_script=options.get("login_script"),
-                max_retries=3,
-                initial_delay=2.0,
-                backoff_factor=2.0
-            )
-        except NetworkError as e:
-            # Re-raise with more context
-            raise Exception(f"Failed to capture website after multiple attempts: {str(e)}") from e
+        if website_input["type"] == "url":
+            viewport = options.get("viewport", {})
+            if not viewport or not viewport.get("width"):
+                figma_viewport = _extract_figma_viewport(figma_data)
+                if figma_viewport:
+                    viewport = figma_viewport
+                    logger.info(f"Using Figma frame dimensions as viewport: {viewport['width']}x{viewport['height']}")
+            
+            if not viewport or not viewport.get("width"):
+                viewport = {"width": settings.DEFAULT_VIEWPORT_WIDTH, "height": settings.DEFAULT_VIEWPORT_HEIGHT}
+            
+            # Capture website with retry mechanism for network errors
+            try:
+                website_data = await retry_async(
+                    analyze_website_async,
+                    url=website_input["value"],
+                    output_dir=output_dir / "website",
+                    viewport=viewport,
+                    timeout=settings.PLAYWRIGHT_TIMEOUT,
+                    login_script=options.get("login_script"),
+                    max_retries=3,
+                    initial_delay=2.0,
+                    backoff_factor=2.0
+                )
+            except NetworkError as e:
+                # Re-raise with more context
+                raise Exception(f"Failed to capture website after multiple attempts: {str(e)}") from e
+        elif website_input["type"] == "file":
+            # Use uploaded image as website screenshot
+            source_path = Path(website_input["value"])
+            if not source_path.is_absolute():
+                source_path = Path.cwd() / source_path
+
+            website_dir = output_dir / "website"
+            website_dir.mkdir(parents=True, exist_ok=True)
+
+            target_path = website_dir / source_path.name
+            shutil.copy2(source_path, target_path)
+
+            website_data = {
+                "url": f"file://{source_path.name}",
+                "screenshot": str(target_path),
+                "screenshot_path": str(target_path),
+                "viewport": {"width": 1920, "height": 1080},  # Default viewport for uploaded images
+                "elements": [],  # No elements extracted from uploaded image
+                "metadata": {"source": "upload"}
+            }
         
         await asyncio.sleep(1)  # Allow user to read the message
         
@@ -277,7 +331,7 @@ async def process_comparison_job(
 async def process_responsive_comparison(
     job_id: str,
     figma_input: dict,
-    website_url: str,
+    website_input: dict,
     viewports: List[dict],
     options: dict,
     project_name: Optional[str] = None,
@@ -291,16 +345,19 @@ async def process_responsive_comparison(
             job_id=job_id,
             status="processing",
             progress=5,
-            message="Validating website URL...",
+            message="Validating inputs...",
             current_step="validation"
         ))
         
-        # Validate website URL before proceeding
-        is_valid, validation_error = validate_url(website_url, check_dns=True)
+        # Validate inputs - responsive comparison only supports URL input for now
+        if website_input["type"] != "url":
+            raise ValueError("Responsive comparison only supports website URL input, not uploaded files.")
+        
+        is_valid, validation_error = validate_url(website_input["value"], check_dns=True)
         if not is_valid:
             raise ValueError(f"Invalid website URL: {validation_error}")
         
-        logger.info(f"Website URL validation passed: {website_url}")
+        logger.info(f"Website URL validation passed: {website_input['value']}")
         
         output_dir = Path(settings.OUTPUT_DIR) / job_id
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -308,7 +365,7 @@ async def process_responsive_comparison(
         history_db.save_comparison(
             job_id=job_id,
             figma_url=figma_input.get("value", ""),
-            website_url=website_url,
+            website_url=website_input["value"],
             viewport={"width": 1920, "height": 1080},
             viewport_name="responsive",
             project_name=project_name,
@@ -359,7 +416,7 @@ async def process_responsive_comparison(
             try:
                 website_data = await retry_async(
                     analyze_website_async,
-                    url=website_url,
+                    url=website_input["value"],
                     output_dir=viewport_dir / "website",
                     viewport={"width": viewport_width, "height": viewport_height},
                     timeout=settings.PLAYWRIGHT_TIMEOUT,
@@ -416,7 +473,7 @@ async def process_responsive_comparison(
             job_id=job_id,
             status="completed",
             figma_url=figma_input.get("value"),
-            website_url=website_url,
+            website_url=website_input["value"],
             project_name=project_name,
             viewport_results=viewport_results,
             overall_match_score=overall_score,

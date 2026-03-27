@@ -84,7 +84,7 @@ class UIComparator:
         similarity_scores = {}
         
         figma_screenshot = figma_data.get("image_exports", {})
-        website_screenshot = website_data.get("screenshot")
+        website_screenshot = website_data.get("screenshot") or website_data.get("screenshot_path")
         
         if figma_screenshot and website_screenshot:
             logger.info("Performing visual comparison...")
@@ -132,13 +132,13 @@ class UIComparator:
                 figma_screenshot_url = f"/static/{job_id}/figma/screenshot.png"
         
         if website_screenshot:
-            # Website screenshot is typically at website/website_screenshot.png
-            website_screenshot_url = f"/static/{job_id}/website/website_screenshot.png"
+            screenshot_name = Path(website_screenshot).name
+            website_screenshot_url = f"/static/{job_id}/website/{screenshot_name}"
             logger.info(f"Website screenshot URL: {website_screenshot_url}")
         else:
-            # Try to set URL anyway if the file might exist
+            # Fallback for legacy paths where metadata may be incomplete
             website_screenshot_url = f"/static/{job_id}/website/website_screenshot.png"
-            logger.warning(f"Website screenshot not in data, but setting URL anyway: {website_screenshot_url}")
+            logger.warning(f"Website screenshot not in data, falling back to default URL: {website_screenshot_url}")
         
         # Create report
         report = DiffReport(
