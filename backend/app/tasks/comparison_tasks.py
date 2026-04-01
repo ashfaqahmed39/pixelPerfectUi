@@ -104,7 +104,7 @@ async def process_comparison_job(
         output_dir = Path(settings.OUTPUT_DIR) / job_id
         output_dir.mkdir(parents=True, exist_ok=True)
         
-        viewport = options.get("viewport", {"width": 1920, "height": 1080})
+        viewport = options.get("viewport", {"width": 1440, "height": 1024})
         history_db.save_comparison(
             job_id=job_id,
             figma_url=figma_input.get("value", ""),
@@ -189,6 +189,8 @@ async def process_comparison_job(
                     viewport=viewport,
                     timeout=settings.PLAYWRIGHT_TIMEOUT,
                     login_script=options.get("login_script"),
+                    screenshot_mode=options.get("screenshot_mode", "fullpage"),
+                    component_selector=options.get("component_selector"),
                     max_retries=3,
                     initial_delay=2.0,
                     backoff_factor=2.0
@@ -212,7 +214,7 @@ async def process_comparison_job(
                 "url": f"file://{source_path.name}",
                 "screenshot": str(target_path),
                 "screenshot_path": str(target_path),
-                "viewport": {"width": 1920, "height": 1080},  # Default viewport for uploaded images
+                "viewport": {"width": 1440, "height": 1024},  # Default viewport for uploaded images
                 "elements": [],  # No elements extracted from uploaded image
                 "metadata": {"source": "upload"}
             }
@@ -366,7 +368,7 @@ async def process_responsive_comparison(
             job_id=job_id,
             figma_url=figma_input.get("value", ""),
             website_url=website_input["value"],
-            viewport={"width": 1920, "height": 1080},
+            viewport={"width": 1440, "height": 1024},
             viewport_name="responsive",
             project_name=project_name,
             tags=tags
@@ -421,6 +423,8 @@ async def process_responsive_comparison(
                     viewport={"width": viewport_width, "height": viewport_height},
                     timeout=settings.PLAYWRIGHT_TIMEOUT,
                     login_script=options.get("login_script"),
+                    screenshot_mode=options.get("screenshot_mode", "fullpage"),
+                    component_selector=options.get("component_selector"),
                     max_retries=3,
                     initial_delay=2.0,
                     backoff_factor=2.0

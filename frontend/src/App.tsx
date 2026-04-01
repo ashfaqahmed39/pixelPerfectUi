@@ -25,6 +25,8 @@ export interface CachedFormData {
   viewportWidth: string
   viewportHeight: string
   comparisonMode: string
+  screenshotMode?: 'fullpage' | 'component'
+  componentSelector?: string
 }
 
 function MainApp() {

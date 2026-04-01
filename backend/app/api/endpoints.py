@@ -73,7 +73,7 @@ async def process_comparison_job(
         output_dir.mkdir(parents=True, exist_ok=True)
         
         # Save to history
-        viewport = options.get("viewport", {"width": 1920, "height": 1080})
+        viewport = options.get("viewport", {"width": 1440, "height": 1024})
         history_db.save_comparison(
             job_id=job_id,
             figma_url=figma_input.get("value", ""),
@@ -490,8 +490,8 @@ async def get_comparison_history(
             figma_url=item.get("figma_url"),
             website_url=item["website_url"],
             viewport_name=item.get("viewport_name", "desktop"),
-            viewport_width=item.get("viewport_width", 1920),
-            viewport_height=item.get("viewport_height", 1080),
+            viewport_width=item.get("viewport_width", 1440),
+            viewport_height=item.get("viewport_height", 1024),
             match_score=item.get("match_score", 0.0),
             total_differences=item.get("total_differences", 0),
             critical_count=item.get("critical_count", 0),
@@ -584,7 +584,7 @@ async def process_responsive_comparison(
             job_id=job_id,
             figma_url=figma_input.get("value", ""),
             website_url=website_url,
-            viewport={"width": 1920, "height": 1080},
+            viewport={"width": 1440, "height": 1024},
             viewport_name="responsive",
             project_name=project_name,
             tags=tags

@@ -71,8 +71,8 @@ class Comparison(Base, TimestampMixin):
     # Input data
     figma_url = Column(Text, nullable=True)
     website_url = Column(Text, nullable=False)
-    viewport_width = Column(Integer, default=1920)
-    viewport_height = Column(Integer, default=1080)
+    viewport_width = Column(Integer, default=1440)
+    viewport_height = Column(Integer, default=1024)
     viewport_name = Column(String(50), default="desktop")
     comparison_mode = Column(String(20), default="single")
     
