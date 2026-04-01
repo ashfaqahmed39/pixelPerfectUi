@@ -195,34 +195,7 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
     let progressInterval: ReturnType<typeof setInterval>
     let reportFetched = false  // Prevent multiple fetches/toasts
 
-    const fetchProgress = async () => {
-      try {
-        const response = await axios.get(`/api/v1/progress/${jobId}`)
-        setProgress(response.data.progress || 0)
-        setProgressMessage(response.data.message || 'Processing...')
-        setCurrentStep(response.data.current_step || '')
-        console.log('Progress update:', response.data.status, response.data.progress + '%', response.data.message)
-
-        if ((response.data.status === 'completed' || response.data.status === 'failed') && !reportFetched) {
-          reportFetched = true
-          clearInterval(progressInterval)
-          fetchReport(false)
-        }
-      } catch (err: any) {
-        console.error('Error fetching progress:', err)
-        clearInterval(progressInterval)
-        // If from history and progress not found, try to fetch report directly
-        if (fromHistory) {
-          console.log('Progress not found for historical job, fetching report directly')
-          fetchReport(true)
-        } else {
-          setError(`Failed to fetch progress: ${err.message}`)
-          setLoading(false)
-        }
-      }
-    }
-
-    const fetchReport = async (isHistorical: boolean) => {
+    const fetchReport = async (isHistorical: boolean): Promise<'ok' | 'pending' | 'error'> => {
       try {
         const response = await axios.get(`/api/v1/report/${jobId}`)
         
@@ -246,16 +219,43 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
           // Refresh user data to update comparison count
           refreshUser()
         }
+        return 'ok'
       } catch (err: any) {
         if (err.response?.status === 202) {
           // Still processing - this shouldn't happen since we only call after progress shows complete
           console.log('Unexpected 202 response when fetching report')
           reportFetched = false  // Allow retry
-          return
+          return 'pending'
         }
         console.error('Error fetching report:', err)
         setError('Failed to load report')
         setLoading(false)
+        return 'error'
+      }
+    }
+
+    const fetchProgress = async () => {
+      try {
+        const response = await axios.get(`/api/v1/progress/${jobId}`)
+        setProgress(response.data.progress || 0)
+        setProgressMessage(response.data.message || 'Processing...')
+        setCurrentStep(response.data.current_step || '')
+        console.log('Progress update:', response.data.status, response.data.progress + '%', response.data.message)
+
+        if ((response.data.status === 'completed' || response.data.status === 'failed') && !reportFetched) {
+          reportFetched = true
+          clearInterval(progressInterval)
+          await fetchReport(false)
+        }
+      } catch (err: any) {
+        console.error('Error fetching progress:', err)
+        clearInterval(progressInterval)
+        // For direct URL access or history items without progress info, try report endpoint directly
+        const reportResult = await fetchReport(true)
+        if (reportResult !== 'ok') {
+          setError(`Failed to fetch progress: ${err.message}`)
+          setLoading(false)
+        }
       }
     }
 

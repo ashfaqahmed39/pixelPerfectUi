@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ToastContainer } from 'react-toastify'
 import 'react-toastify/dist/ReactToastify.css'
 import { AuthProvider, useAuth } from './context/AuthContext'
@@ -30,14 +31,13 @@ export interface CachedFormData {
 }
 
 function MainApp() {
-  const [comparisonResult, setComparisonResult] = useState<ComparisonResult | null>(null)
-  const [showReport, setShowReport] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [cachedFormData, setCachedFormData] = useState<CachedFormData | null>(null)
-  const [isFromHistory, setIsFromHistory] = useState(false)
   const [authView, setAuthView] = useState<AuthView>('login')
   const [resetEmail, setResetEmail] = useState('')
   const [resetToken, setResetToken] = useState('')
+  const navigate = useNavigate()
+  const location = useLocation()
   const { isAuthenticated, isLoading, user } = useAuth()
   const prevUserIdRef = useRef<string | null>(null)
 
@@ -53,9 +53,9 @@ function MainApp() {
       setResetToken(token)
       setAuthView('reset-password')
       // Clean up URL
-      window.history.replaceState({}, '', '/')
+      navigate('/', { replace: true })
     }
-  }, [])
+  }, [navigate])
 
   // Handle Google OAuth callback - just show loading state
   // The actual OAuth exchange happens on the backend when Google redirects
@@ -101,7 +101,7 @@ function MainApp() {
           sessionStorage.removeItem('oauth_processing')
           
           // Clean up URL
-          window.history.replaceState({}, '', '/')
+          navigate('/', { replace: true })
           
           // Wait a bit to ensure localStorage is written, then reload
           setTimeout(() => {
@@ -112,14 +112,14 @@ function MainApp() {
           console.error('Google OAuth error:', error)
           sessionStorage.removeItem('oauth_processing')
           alert('Failed to sign in with Google. Please try again.')
-          window.history.replaceState({}, '', '/')
+          navigate('/', { replace: true })
           setIsProcessingOAuth(false)
         }
       }
       
       exchangeToken()
     }
-  }, [])
+  }, [navigate])
 
   // Clear form data when user changes (login/logout)
   useEffect(() => {
@@ -127,30 +127,26 @@ function MainApp() {
     if (prevUserIdRef.current !== null && prevUserIdRef.current !== currentUserId) {
       // User changed - clear form and report
       setCachedFormData(null)
-      setComparisonResult(null)
-      setShowReport(false)
-      setIsFromHistory(false)
+      setShowHistory(false)
+      if (location.pathname !== '/') {
+        navigate('/', { replace: true })
+      }
     }
     prevUserIdRef.current = currentUserId
-  }, [user])
+  }, [location.pathname, navigate, user])
 
   const handleComparisonStart = (result: ComparisonResult, formData: CachedFormData) => {
     setCachedFormData(formData)
-    setComparisonResult(result)
-    setIsFromHistory(false)
-    setShowReport(true)
+    navigate(`/result/${result.jobId}`, { state: { fromHistory: false } })
   }
 
   const handleBack = () => {
-    setShowReport(false)
-    setIsFromHistory(false)
+    navigate('/')
   }
 
   const handleSelectFromHistory = (jobId: string) => {
-    setComparisonResult({ jobId, status: 'completed' })
-    setIsFromHistory(true)
-    setShowReport(true)
     setShowHistory(false)
+    navigate(`/result/${jobId}`, { state: { fromHistory: true } })
   }
 
   // Show loading spinner while checking auth or processing OAuth
@@ -199,19 +195,24 @@ function MainApp() {
       <Header />
       
       <main className="container mx-auto px-4 py-8 max-w-7xl">
-        {!showReport ? (
-          <ComparisonForm 
-            onComparisonStart={handleComparisonStart} 
-            cachedData={cachedFormData}
-            onShowHistory={() => setShowHistory(true)}
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <ComparisonForm
+                onComparisonStart={handleComparisonStart}
+                cachedData={cachedFormData}
+                onShowHistory={() => setShowHistory(true)}
+              />
+            }
           />
-        ) : (
-          <ReportDisplay jobId={comparisonResult?.jobId || ''} onBack={handleBack} fromHistory={isFromHistory} />
-        )}
+          <Route path="/result/:jobId" element={<ReportRoute onBack={handleBack} />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
       </main>
 
       {/* History Modal */}
-      {showHistory && (
+      {showHistory && location.pathname === '/' && (
         <HistoryView
           onSelectJob={handleSelectFromHistory}
           onClose={() => setShowHistory(false)}
@@ -219,6 +220,18 @@ function MainApp() {
       )}
     </div>
   )
+}
+
+function ReportRoute({ onBack }: { onBack: () => void }) {
+  const { jobId } = useParams<{ jobId: string }>()
+  const location = useLocation()
+  const routeState = (location.state as { fromHistory?: boolean } | null) || null
+
+  if (!jobId) {
+    return <Navigate to="/" replace />
+  }
+
+  return <ReportDisplay jobId={jobId} onBack={onBack} fromHistory={Boolean(routeState?.fromHistory)} />
 }
 
 function App() {
