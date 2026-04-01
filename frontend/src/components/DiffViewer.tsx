@@ -17,11 +17,21 @@ interface Difference {
 
 interface DiffViewerProps {
   differences: Difference[]
+  activeFilter?: 'all' | 'critical' | 'warning'
+  onFilterChange?: (filter: 'all' | 'critical' | 'warning') => void
 }
 
-export default function DiffViewer({ differences }: DiffViewerProps) {
-  const [filter, setFilter] = useState<string>('all')
+export default function DiffViewer({ differences, activeFilter, onFilterChange }: DiffViewerProps) {
+  const [internalFilter, setInternalFilter] = useState<'all' | 'critical' | 'warning'>('all')
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
+  const filter = activeFilter ?? internalFilter
+
+  const setFilter = (value: 'all' | 'critical' | 'warning') => {
+    if (activeFilter === undefined) {
+      setInternalFilter(value)
+    }
+    onFilterChange?.(value)
+  }
 
   const filteredDiffs = differences.filter((diff) => {
     if (filter === 'all') return true

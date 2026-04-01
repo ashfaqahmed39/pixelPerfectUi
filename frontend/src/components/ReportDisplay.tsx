@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { ArrowLeft, Download, AlertCircle, AlertTriangle, Info, Loader2, FileText, ImageOff, Layers, Sparkles, SplitSquareHorizontal } from 'lucide-react'
+import { ArrowLeft, Download, AlertCircle, AlertTriangle, Info, Loader2, FileText, ImageOff, Layers, Sparkles, SplitSquareHorizontal , TrendingUp} from 'lucide-react'
 import axios from 'axios'
 import { toast } from 'react-toastify'
 import {
@@ -55,6 +55,15 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
   const [figmaImageError, setFigmaImageError] = useState(false)
   const [websiteImageError, setWebsiteImageError] = useState(false)
   const [toastShown, setToastShown] = useState(false)
+  const [diffFilter, setDiffFilter] = useState<'all' | 'critical' | 'warning'>('all')
+  const differencesSectionRef = useRef<HTMLDivElement>(null)
+
+  const scrollToDifferencesWithFilter = (filter: 'all' | 'critical' | 'warning') => {
+    setDiffFilter(filter)
+    requestAnimationFrame(() => {
+      differencesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
 
   // Compute pixel difference between two images
   const computeDifference = useCallback((figmaUrl: string, websiteUrl: string, threshold: number) => {
@@ -502,7 +511,7 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
       </div>
 
       {/* Redesigned Compact Summary Section */}
-      <section className="mb-8">
+      <section className="mb-4">
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
           <div className="flex flex-col lg:flex-row lg:items-center gap-6 lg:gap-8">
             {/* Left: Score Widget */}
@@ -549,18 +558,27 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
             {/* Right: Metrics Grid */}
             <div className="flex-1 grid grid-cols-2 md:grid-cols-4 gap-4 items-center">
               {/* Total Differences */}
-              <div className="relative flex justify-start">
+              <button
+                type="button"
+                onClick={() => scrollToDifferencesWithFilter('all')}
+                className="relative flex justify-start w-full rounded-lg px-2 py-1 cursor-pointer hover:bg-gray-100/70 transition-colors"
+              >
                 <div className="flex items-center gap-2">
                   {/* <div className="w-1 h-10 bg-gray-300 rounded-full" /> */}
-                  <div className="">
+                  <div className="flex items-center justify-center gap-1.5">
+                      <TrendingUp className="w-6 h-6 text-gray-500" />
                     <div className="text-2xl font-semibold text-gray-900 flex justify-center">{summary.total_differences}</div>
                     <div className="text-xs text-gray-500 mt-0.5">Total Differences</div>
                   </div>
                 </div>
-              </div>
+              </button>
 
               {/* Critical */}
-              <div className="relative flex justify-center">
+              <button
+                type="button"
+                onClick={() => scrollToDifferencesWithFilter('critical')}
+                className="relative flex justify-center rounded-lg px-2 py-1 border border-red-50 bg-red-50/70 shadow-sm w-full cursor-pointer hover:bg-red-100/70 transition-colors"
+              >
                 <div className="flex items-center flex-1 gap-2">
                   <div className="w-1 h-10 bg-red-600 rounded-full " />
                   <div className="text-center w-full">
@@ -571,10 +589,14 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
                     <div className="text-xs text-gray-500 mt-0.5">Critical</div>
                   </div>
                 </div>
-              </div>
+              </button>
 
               {/* Warnings */}
-              <div className="relative flex justify-center">
+              <button
+                type="button"
+                onClick={() => scrollToDifferencesWithFilter('warning')}
+                className="relative flex justify-center rounded-lg px-2 py-1 border border-amber-50 bg-amber-50/70 shadow-sm w-full cursor-pointer hover:bg-amber-100/70 transition-colors"
+              >
                 <div className="flex items-center flex-1 gap-2">
                   <div className="w-1 h-10 bg-yellow-500 rounded-full" />
                   <div className="text-center w-full">
@@ -585,10 +607,10 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
                     <div className="text-xs text-gray-500 mt-0.5">Warnings</div>
                   </div>
                 </div>
-              </div>
+              </button>
 
               {/* Info */}
-              <div className="relative flex justify-center">
+              <div className="relative flex justify-center rounded-lg px-2 py-1 border border-blue-50 bg-blue-50/70 shadow-sm">
                 <div className="flex items-center flex-1 gap-2">
                   <div className="w-1 h-10 bg-blue-500 rounded-full" />
                   <div className="text-center w-full">
@@ -687,8 +709,8 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
                     <span>Only in Website (Blue)</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 rounded-full bg-gray-400"></div>
-                    <span>Matching Areas (Gray)</span>
+                    <div className="w-3 h-3 rounded-full bg-white ring-1 ring-gray-600"></div>
+                    <span>Matching Areas (white)</span>
                   </div>
                 </div>
               )}
@@ -909,7 +931,13 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
 
       {/* Differences List */}
       {report.differences && report.differences.length > 0 && (
-        <DiffViewer differences={report.differences} />
+        <div ref={differencesSectionRef} id="detected-differences">
+          <DiffViewer
+            differences={report.differences}
+            activeFilter={diffFilter}
+            onFilterChange={setDiffFilter}
+          />
+        </div>
       )}
     </div>
   )
