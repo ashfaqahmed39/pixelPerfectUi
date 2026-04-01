@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { ArrowLeft, Download, CheckCircle, AlertCircle, Info, Loader2, FileText, ImageOff, Layers, Sparkles, SplitSquareHorizontal } from 'lucide-react'
+import { ArrowLeft, Download, AlertCircle, AlertTriangle, Info, Loader2, FileText, ImageOff, Layers, Sparkles, SplitSquareHorizontal , TrendingUp} from 'lucide-react'
 import axios from 'axios'
 import { toast } from 'react-toastify'
 import {
@@ -55,6 +55,15 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
   const [figmaImageError, setFigmaImageError] = useState(false)
   const [websiteImageError, setWebsiteImageError] = useState(false)
   const [toastShown, setToastShown] = useState(false)
+  const [diffFilter, setDiffFilter] = useState<'all' | 'critical' | 'warning'>('all')
+  const differencesSectionRef = useRef<HTMLDivElement>(null)
+
+  const scrollToDifferencesWithFilter = (filter: 'all' | 'critical' | 'warning') => {
+    setDiffFilter(filter)
+    requestAnimationFrame(() => {
+      differencesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
 
   // Compute pixel difference between two images
   const computeDifference = useCallback((figmaUrl: string, websiteUrl: string, threshold: number) => {
@@ -471,6 +480,11 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
   }
 
   const { summary } = report
+  const matchScore = Math.max(0, Math.min(100, summary.match_score))
+  const roundedMatchScore = Math.round(matchScore)
+  const scoreStrokeColor = matchScore >= 80 ? '#10b981' : matchScore >= 60 ? '#f59e0b' : '#ef4444'
+  const scoreLabelColor = matchScore >= 80 ? 'text-green-600' : matchScore >= 60 ? 'text-amber-600' : 'text-red-600'
+  const scoreLabel = matchScore >= 80 ? 'Excellent Match' : matchScore >= 60 ? 'Good Match' : 'Needs Attention'
 
   return (
     <div className="max-w-7xl mx-auto">
@@ -496,84 +510,122 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
         </div>
       </div>
 
-      {/* Match Score Card */}
-      <div className="card mb-6 text-center">
-        <h2 className="text-lg font-semibold text-gray-700 mb-4">Overall Match Score</h2>
-        <div className="relative inline-flex items-center justify-center">
-          <svg className="w-40 h-40 transform -rotate-90">
-            <circle
-              cx="80"
-              cy="80"
-              r="70"
-              stroke="#e5e7eb"
-              strokeWidth="12"
-              fill="none"
-            />
-            <circle
-              cx="80"
-              cy="80"
-              r="70"
-              stroke={summary.match_score >= 80 ? '#10b981' : summary.match_score >= 60 ? '#f59e0b' : '#ef4444'}
-              strokeWidth="12"
-              fill="none"
-              strokeDasharray={`${2 * Math.PI * 70}`}
-              strokeDashoffset={`${2 * Math.PI * 70 * (1 - summary.match_score / 100)}`}
-              strokeLinecap="round"
-            />
-          </svg>
-          <div className="absolute">
-            <p className="text-4xl font-bold text-gray-900">
-              {summary.match_score.toFixed(1)}%
-            </p>
-          </div>
-        </div>
-        <p className="text-sm text-gray-600 mt-4">
-          Based on visual similarity and structural comparison
-        </p>
-      </div>
-
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-        <div className="card">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-600 mb-1">Total Differences</p>
-              <p className="text-3xl font-bold text-gray-900">{summary.total_differences}</p>
+      {/* Redesigned Compact Summary Section */}
+      <section className="mb-4">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
+          <div className="flex flex-col lg:flex-row lg:items-center gap-6 lg:gap-8">
+            {/* Left: Score Widget */}
+            <div className="flex items-center gap-4">
+              <div className="relative flex items-center justify-center">
+                {/* Circular Progress */}
+                <svg className="w-32 h-24 -rotate-90" viewBox="0 0 100 100">
+                  {/* Background circle */}
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="40"
+                    fill="none"
+                    stroke="#e5e7eb"
+                    strokeWidth="8"
+                  />
+                  {/* Progress circle */}
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="40"
+                    fill="none"
+                    stroke={scoreStrokeColor}
+                    strokeWidth="8"
+                    strokeDasharray={`${2 * Math.PI * 40}`}
+                    strokeDashoffset={`${2 * Math.PI * 40 * (1 - matchScore / 100)}`}
+                    strokeLinecap="round"
+                  />
+                </svg>
+                {/* Score Text */}
+                <div className="absolute inset-0 flex flex-col items-center justify-center">
+                  <span className="text-2xl font-semibold text-gray-900">{roundedMatchScore}%</span>
+                </div>
+              </div>
+              <div>
+                <div className="text-sm text-gray-500 mb-0.5">Overall Match Score</div>
+                <div className={`text-xs ${scoreLabelColor}`}>{scoreLabel}</div>
+              </div>
             </div>
-            <Info className="w-8 h-8 text-gray-400" />
-          </div>
-        </div>
 
-        <div className="card border-l-4 border-red-500">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-600 mb-1">Critical</p>
-              <p className="text-3xl font-bold text-red-600">{summary.critical}</p>
-            </div>
-            <AlertCircle className="w-8 h-8 text-red-500" />
-          </div>
-        </div>
+            {/* Divider */}
+            <div className="hidden lg:block h-20 w-px bg-gray-200" />
 
-        <div className="card border-l-4 border-yellow-500">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-600 mb-1">Warnings</p>
-              <p className="text-3xl font-bold text-yellow-600">{summary.warnings}</p>
-            </div>
-            <AlertCircle className="w-8 h-8 text-yellow-500" />
-          </div>
-        </div>
+            {/* Right: Metrics Grid */}
+            <div className="flex-1 grid grid-cols-2 md:grid-cols-4 gap-4 items-center">
+              {/* Total Differences */}
+              <button
+                type="button"
+                onClick={() => scrollToDifferencesWithFilter('all')}
+                className="relative flex justify-start w-full rounded-lg px-2 py-1 cursor-pointer hover:bg-gray-100/70 transition-colors"
+              >
+                <div className="flex items-center gap-2">
+                  {/* <div className="w-1 h-10 bg-gray-300 rounded-full" /> */}
+                  <div className="flex items-center justify-center gap-1.5">
+                      <TrendingUp className="w-6 h-6 text-gray-500" />
+                    <div className="text-2xl font-semibold text-gray-900 flex justify-center">{summary.total_differences}</div>
+                    <div className="text-xs text-gray-500 mt-0.5">Total Differences</div>
+                  </div>
+                </div>
+              </button>
 
-        <div className="card border-l-4 border-blue-500">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-600 mb-1">Info</p>
-              <p className="text-3xl font-bold text-blue-600">{summary.info}</p>
+              {/* Critical */}
+              <button
+                type="button"
+                onClick={() => scrollToDifferencesWithFilter('critical')}
+                className="relative flex justify-center rounded-lg px-2 py-1 border border-red-50 bg-red-50/70 shadow-sm w-full cursor-pointer hover:bg-red-100/70 transition-colors"
+              >
+                <div className="flex items-center flex-1 gap-2">
+                  <div className="w-1 h-10 bg-red-600 rounded-full " />
+                  <div className="text-center w-full">
+                    <div className="flex items-center justify-center gap-1.5">
+                      <AlertCircle className="w-4 h-4 text-red-500" />
+                      <span className="text-2xl font-semibold text-gray-900">{summary.critical}</span>
+                    </div>
+                    <div className="text-xs text-gray-500 mt-0.5">Critical</div>
+                  </div>
+                </div>
+              </button>
+
+              {/* Warnings */}
+              <button
+                type="button"
+                onClick={() => scrollToDifferencesWithFilter('warning')}
+                className="relative flex justify-center rounded-lg px-2 py-1 border border-amber-50 bg-amber-50/70 shadow-sm w-full cursor-pointer hover:bg-amber-100/70 transition-colors"
+              >
+                <div className="flex items-center flex-1 gap-2">
+                  <div className="w-1 h-10 bg-yellow-500 rounded-full" />
+                  <div className="text-center w-full">
+                    <div className="flex items-center justify-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-amber-500" />
+                      <span className="text-2xl font-semibold text-gray-900">{summary.warnings}</span>
+                    </div>
+                    <div className="text-xs text-gray-500 mt-0.5">Warnings</div>
+                  </div>
+                </div>
+              </button>
+
+              {/* Info */}
+              <div className="relative flex justify-center rounded-lg px-2 py-1 border border-blue-50 bg-blue-50/70 shadow-sm">
+                <div className="flex items-center flex-1 gap-2">
+                  <div className="w-1 h-10 bg-blue-500 rounded-full" />
+                  <div className="text-center w-full">
+                    <div className="flex items-center justify-center gap-1.5">
+                      <Info className="w-4 h-4 text-blue-500" />
+                      <span className="text-2xl font-semibold text-gray-900">{summary.info}</span>
+                    </div>
+                    <div className="text-xs text-gray-500 mt-0.5">Info</div>
+                  </div>
+                </div>
+              </div>
             </div>
-            <CheckCircle className="w-8 h-8 text-blue-500" />
           </div>
         </div>
-      </div>
+      </section>
 
       {/* Visual Comparison */}
       {(report.figma_screenshot_url || report.website_screenshot_url) && (
@@ -657,8 +709,8 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
                     <span>Only in Website (Blue)</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 rounded-full bg-gray-400"></div>
-                    <span>Matching Areas (Gray)</span>
+                    <div className="w-3 h-3 rounded-full bg-white ring-1 ring-gray-600"></div>
+                    <span>Matching Areas (white)</span>
                   </div>
                 </div>
               )}
@@ -879,7 +931,13 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
 
       {/* Differences List */}
       {report.differences && report.differences.length > 0 && (
-        <DiffViewer differences={report.differences} />
+        <div ref={differencesSectionRef} id="detected-differences">
+          <DiffViewer
+            differences={report.differences}
+            activeFilter={diffFilter}
+            onFilterChange={setDiffFilter}
+          />
+        </div>
       )}
     </div>
   )
