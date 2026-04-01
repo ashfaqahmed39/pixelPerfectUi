@@ -176,6 +176,121 @@ class WebsiteAnalyzer:
         # logger.info(f"Debug screenshot after raw script saved: {debug_path}")
 
         logger.info("Exiting _execute_login_script")
+
+    def _build_component_selector_candidates(self, raw_selector: str) -> List[str]:
+        """
+        Parse flexible selector input from frontend and return ordered selector candidates.
+
+        Supported examples:
+        - ID: section.knowledge-library
+        - Class: swiper-slide swiper-slide-active
+        - Div: div:has(div:has-text("Active Campaigns"))
+        - Multiple alternatives on separate lines (quoted or unquoted)
+        """
+        raw = (raw_selector or "").replace("\r", "\n").strip()
+        if not raw:
+            return []
+
+        label_re = re.compile(r"^\s*(id|class|div)\s*:\s*(.*)$", re.IGNORECASE)
+        groups: List[tuple[str, List[str]]] = []
+        current_kind = "raw"
+        current_values: List[str] = []
+
+        for line in raw.split("\n"):
+            line = line.strip()
+            if not line:
+                continue
+            match = label_re.match(line)
+            if match:
+                if current_values:
+                    groups.append((current_kind, current_values))
+                current_kind = match.group(1).lower()
+                tail = match.group(2).strip()
+                current_values = [tail] if tail else []
+            else:
+                current_values.append(line)
+        if current_values:
+            groups.append((current_kind, current_values))
+        if not groups:
+            groups = [("raw", [raw])]
+
+        def clean(value: str) -> str:
+            return value.strip().strip(",").strip().strip("'").strip('"').strip()
+
+        def add_id_variants(id_value: str, out: List[str]) -> None:
+            if not id_value:
+                return
+            escaped_attr = id_value.replace("\\", "\\\\").replace('"', '\\"')
+            out.append(f'[id="{escaped_attr}"]')
+            css_escaped = re.sub(r"([^\w-])", r"\\\1", id_value)
+            out.append(f"#{css_escaped}")
+
+        candidates: List[str] = []
+
+        for kind, values in groups:
+            for value in values:
+                selector = clean(value)
+                if not selector:
+                    continue
+
+                if kind == "id":
+                    # Accept direct selector, plus robust ID fallbacks.
+                    # Important: IDs may contain dots (e.g., "section.knowledge-library"),
+                    # which require escaping in CSS ID selectors.
+                    candidates.append(selector)
+                    id_value = selector[1:] if selector.startswith("#") else selector
+                    add_id_variants(id_value, candidates)
+                    continue
+
+                if kind == "class":
+                    # "swiper-slide swiper-slide-active" -> ".swiper-slide.swiper-slide-active"
+                    if any(ch in selector for ch in [".", "#", ":", "[", ">", "+", "~", ","]):
+                        candidates.append(selector)
+                    else:
+                        tokens = [tok.lstrip(".") for tok in selector.split() if tok.strip()]
+                        if tokens:
+                            candidates.append("".join(f".{tok}" for tok in tokens))
+                    continue
+
+                if kind == "div":
+                    candidates.append(selector)
+                    # If only text is provided, convert to Playwright text selector.
+                    if not any(ch in selector for ch in [".", "#", ":", "[", ">", "+", "~", ","]):
+                        candidates.append(f'div:has-text("{selector}")')
+                    continue
+
+                # Raw mode
+                candidates.append(selector)
+
+                # Common frontend input case: raw "section.knowledge-library" is often
+                # intended as literal id value, not "tag.class". Try id-safe variants too.
+                selector_unescaped = re.sub(r"\\(.)", r"\1", selector)
+                raw_looks_like_id_literal = (
+                    " " not in selector_unescaped
+                    and not selector_unescaped.startswith((".", "[", ":", ">", "+", "~"))
+                    and not any(ch in selector_unescaped for ch in [",", "(", ")", "]"])
+                    and "." in selector_unescaped
+                )
+                if raw_looks_like_id_literal:
+                    add_id_variants(selector_unescaped.lstrip("#"), candidates)
+
+                if (
+                    " " in selector
+                    and not any(ch in selector for ch in [".", "#", ":", "[", ">", "+", "~", ","])
+                ):
+                    tokens = [tok.lstrip(".") for tok in selector.split() if tok.strip()]
+                    if tokens:
+                        candidates.append("".join(f".{tok}" for tok in tokens))
+
+        # De-duplicate while preserving order.
+        seen = set()
+        unique_candidates: List[str] = []
+        for candidate in candidates:
+            if candidate not in seen:
+                seen.add(candidate)
+                unique_candidates.append(candidate)
+
+        return unique_candidates
     
     async def capture_screenshot(self, url: str, output_path: str, 
                                  viewport: Optional[Dict] = None,
@@ -184,7 +299,9 @@ class WebsiteAnalyzer:
                                  scroll_to_load: bool = True,
                                  wait_for_animations: bool = True,
                                  dismiss_cookies: bool = True,
-                                 login_script: Optional[str] = None) -> str:
+                                 login_script: Optional[str] = None,
+                                 screenshot_mode: str = "fullpage",
+                                 component_selector: Optional[str] = None) -> str:
         """
         Capture screenshot of a webpage with full content loading.
         
@@ -204,8 +321,12 @@ class WebsiteAnalyzer:
         # Convert localhost URLs for Docker container access
         url, extra_headers = convert_localhost_url(url)
         
+        # Use higher DPR for component captures so text/images stay sharp
+        # when compared against Figma exports (typically scale=2).
+        capture_dpr = 2 if screenshot_mode == "component" else 1
         page = await self.browser.new_page(
-            viewport=viewport or {"width": 1920, "height": 1080}
+            viewport=viewport or {"width": 1440, "height": 1024},
+            device_scale_factor=capture_dpr
         )
         
         # Set extra headers (e.g., Host header for localhost dev servers)
@@ -220,16 +341,8 @@ class WebsiteAnalyzer:
             if login_script:
                 await self._execute_login_script(page, login_script)
 
-                # Debug: screenshot immediately after login flow (before refetch)
-                # debug_path = Path(output_path).with_name(Path(output_path).stem + "_post_login.png")
-                # await page.screenshot(path=str(debug_path), full_page=full_page)
-                # logger.info(f"Debug screenshot after login script saved: {debug_path}")
-
                 # Re-open the target page after login (to capture authenticated state)
                 await page.goto(url, wait_until="networkidle", timeout=self.timeout)
-
-                # Final screenshot for comparison
-                await page.screenshot(path=output_path, full_page=full_page)
 
             # Wait for client-side frameworks to hydrate/render (React, Vue, Next.js, etc.)
             await self._wait_for_spa_hydration(page)
@@ -253,7 +366,7 @@ class WebsiteAnalyzer:
                 else:
                     # For viewport-only, just trigger any lazy content in the visible area
                     await self._trigger_viewport_lazy_content(page)
-            
+            await self._wait_for_fonts(page)
             # Wait for all images to load
             await self._wait_for_images(page)
             
@@ -269,8 +382,45 @@ class WebsiteAnalyzer:
             
             # Final wait for any remaining renders
             await page.wait_for_timeout(1000)
-            
-            # Take screenshot
+
+            # Component-based screenshot mode
+            if screenshot_mode == "component":
+                selector_input = (component_selector or "").strip()
+                if not selector_input:
+                    raise ValueError("Component selector is required when screenshot mode is 'component'.")
+
+                selector_candidates = self._build_component_selector_candidates(selector_input)
+                if not selector_candidates:
+                    raise ValueError(f"Invalid component selector input: {selector_input}")
+
+                element = None
+                resolved_selector = None
+
+                for candidate in selector_candidates:
+                    try:
+                        await page.wait_for_selector(candidate, timeout=min(self.timeout, 8000))
+                        locator = page.locator(candidate).first
+                        await locator.scroll_into_view_if_needed(timeout=3000)
+                        await page.wait_for_timeout(500)
+                        await self._trigger_viewport_lazy_content(page)
+
+                        box = await locator.bounding_box()
+                        if box and box.get("width", 0) > 0 and box.get("height", 0) > 0:
+                            element = locator
+                            resolved_selector = candidate
+                            break
+                    except Exception:
+                        continue
+
+                if not element:
+                    tried = " | ".join(selector_candidates[:8])
+                    raise ValueError(f"Component selector not found or not visible. Tried: {tried}")
+
+                await element.screenshot(path=output_path, scale="device")
+                logger.info(f"Component screenshot saved: {output_path} (resolved selector: {resolved_selector})")
+                return output_path
+
+            # Default full-page screenshot mode
             await page.screenshot(path=output_path, full_page=full_page)
             
             logger.info(f"Screenshot saved: {output_path}")
@@ -357,7 +507,41 @@ class WebsiteAnalyzer:
         except Exception as e:
             logger.warning(f"SPA hydration check failed: {e}")
             await page.wait_for_timeout(2000)
-    
+    async def _wait_for_fonts(self, page: Page, timeout_ms: int = 3000):
+            """
+            Wait until web fonts are loaded to stabilize text metrics and line breaks.
+            """
+            try:
+                await page.evaluate(
+                    """(timeoutMs) => {
+                        return new Promise((resolve) => {
+                            if (!document.fonts || typeof document.fonts.ready?.then !== 'function') {
+                                resolve();
+                                return;
+                            }
+
+                            let settled = false;
+                            const done = () => {
+                                if (settled) return;
+                                settled = true;
+                                // Allow one extra frame for layout after font swap.
+                                requestAnimationFrame(() => requestAnimationFrame(resolve));
+                            };
+
+                            const timer = setTimeout(done, timeoutMs);
+                            document.fonts.ready.then(() => {
+                                clearTimeout(timer);
+                                done();
+                            }).catch(() => {
+                                clearTimeout(timer);
+                                done();
+                            });
+                        });
+                    }""",
+                    timeout_ms
+                )
+            except Exception as e:
+                logger.warning(f"Font readiness check failed: {e}")
     async def _wait_for_lazy_components(self, page: Page, timeout_ms: int = 5000):
         """
         Wait for lazy-loaded components triggered by Intersection Observer.
@@ -944,7 +1128,7 @@ class WebsiteAnalyzer:
         url, extra_headers = convert_localhost_url(url)
         
         page = await self.browser.new_page(
-            viewport=viewport or {"width": 1920, "height": 1080}
+            viewport=viewport or {"width": 1440, "height": 1024}
         )
         
         # Set extra headers (e.g., Host header for localhost dev servers)
@@ -1038,7 +1222,7 @@ class WebsiteAnalyzer:
         url, extra_headers = convert_localhost_url(url)
         
         page = await self.browser.new_page(
-            viewport=viewport or {"width": 1920, "height": 1080}
+            viewport=viewport or {"width": 1440, "height": 1024}
         )
         
         # Set extra headers (e.g., Host header for localhost dev servers)
@@ -1109,7 +1293,7 @@ class WebsiteAnalyzer:
         url, extra_headers = convert_localhost_url(url)
         
         page = await self.browser.new_page(
-            viewport=viewport or {"width": 1920, "height": 1080}
+            viewport=viewport or {"width": 1440, "height": 1024}
         )
         
         # Set extra headers (e.g., Host header for localhost dev servers)
@@ -1267,7 +1451,7 @@ class WebsiteAnalyzer:
         url, extra_headers = convert_localhost_url(url)
         
         page = await self.browser.new_page(
-            viewport=viewport or {"width": 1920, "height": 1080}
+            viewport=viewport or {"width": 1440, "height": 1024}
         )
         
         # Set extra headers (e.g., Host header for localhost dev servers)
@@ -1330,7 +1514,8 @@ class WebsiteAnalyzer:
         url, extra_headers = convert_localhost_url(url)
         
         page = await self.browser.new_page(
-            viewport=viewport or {"width": 1920, "height": 1080}
+            viewport=viewport or {"width": 1440, "height": 1024},
+            device_scale_factor=2
         )
         
         # Set extra headers (e.g., Host header for localhost dev servers)
@@ -1345,7 +1530,7 @@ class WebsiteAnalyzer:
                 logger.warning(f"Element not found: {selector}")
                 return None
             
-            await element.screenshot(path=output_path)
+            await element.screenshot(path=output_path, scale="device")
             logger.info(f"Element screenshot saved: {output_path}")
             return output_path
             
@@ -1356,7 +1541,9 @@ class WebsiteAnalyzer:
                              output_dir: Path,
                              viewport: Optional[Dict] = None,
                              wait_for_selector: Optional[str] = None,
-                             login_script: Optional[str] = None) -> Dict:
+                             login_script: Optional[str] = None,
+                             screenshot_mode: str = "fullpage",
+                             component_selector: Optional[str] = None) -> Dict:
         """
         Complete website analysis pipeline.
         
@@ -1372,7 +1559,7 @@ class WebsiteAnalyzer:
         output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
         
-        viewport = viewport or {"width": 1920, "height": 1080}
+        viewport = viewport or {"width": 1440, "height": 1024}
         
         logger.info(f"Analyzing website: {url} with viewport {viewport}")
         
@@ -1384,9 +1571,11 @@ class WebsiteAnalyzer:
             str(screenshot_path), 
             viewport=viewport,
             wait_for_selector=wait_for_selector,
-            full_page=True,  # Capture full scrollable page content
-            scroll_to_load=True,
-            login_script=login_script
+            full_page=screenshot_mode != "component",
+            scroll_to_load=screenshot_mode != "component",
+            login_script=login_script,
+            screenshot_mode=screenshot_mode,
+            component_selector=component_selector
         )
         
         # Extract DOM structure
@@ -1413,7 +1602,9 @@ class WebsiteAnalyzer:
             "metadata": {
                 "total_elements": self._count_elements(dom_structure),
                 "unique_colors": len(colors),
-                "unique_fonts": len(fonts)
+                "unique_fonts": len(fonts),
+                "screenshot_mode": screenshot_mode,
+                "component_selector": component_selector
             }
         }
         
@@ -1440,7 +1631,9 @@ async def analyze_website_async(url: str, output_dir: Path,
                                viewport: Optional[Dict] = None,
                                wait_for_selector: Optional[str] = None,
                                timeout: int = 30000,
-                               login_script: Optional[str] = None) -> Dict:
+                               login_script: Optional[str] = None,
+                               screenshot_mode: str = "fullpage",
+                               component_selector: Optional[str] = None) -> Dict:
     """
     Async helper function to analyze a website.
     
@@ -1460,5 +1653,7 @@ async def analyze_website_async(url: str, output_dir: Path,
             output_dir, 
             viewport=viewport,
             wait_for_selector=wait_for_selector,
-            login_script=login_script
+            login_script=login_script,
+            screenshot_mode=screenshot_mode,
+            component_selector=component_selector
         )

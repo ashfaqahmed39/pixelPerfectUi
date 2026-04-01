@@ -246,8 +246,8 @@ docker-compose up --build
 
 | Setting | Default | Range |
 |---------|---------|-------|
-| `DEFAULT_VIEWPORT_WIDTH` | 1920 | 320-3840 |
-| `DEFAULT_VIEWPORT_HEIGHT` | 1080 | 240-2160 |
+| `DEFAULT_VIEWPORT_WIDTH` | 1440 | 320-3840 |
+| `DEFAULT_VIEWPORT_HEIGHT` | 1024 | 240-2160 |
 
 ## 🎓 Learning Resources & References
 

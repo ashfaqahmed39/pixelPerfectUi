@@ -12,6 +12,8 @@ interface CachedFormData {
   viewportWidth: string
   viewportHeight: string
   comparisonMode: string
+  screenshotMode?: 'fullpage' | 'component'
+  componentSelector?: string
 }
 
 interface ComparisonFormProps {
@@ -25,8 +27,8 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   const [figmaToken, setFigmaToken] = useState(cachedData?.figmaToken || '')
   const [figmaNodeId, setFigmaNodeId] = useState(cachedData?.figmaNodeId || '')
   const [websiteUrl, setWebsiteUrl] = useState(cachedData?.websiteUrl || '')
-  const [viewportWidth, setViewportWidth] = useState(cachedData?.viewportWidth || '1920')
-  const [viewportHeight, setViewportHeight] = useState(cachedData?.viewportHeight || '1080')
+  const [viewportWidth, setViewportWidth] = useState(cachedData?.viewportWidth || '1440')
+  const [viewportHeight, setViewportHeight] = useState(cachedData?.viewportHeight || '1024')
   const [comparisonMode, setComparisonMode] = useState(cachedData?.comparisonMode || 'hybrid')
   const [loading, setLoading] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
@@ -35,6 +37,8 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   const [useOAuth, setUseOAuth] = useState(true)
   const [enableLogin, setEnableLogin] = useState(false)
   const [loginScript, setLoginScript] = useState('')
+  const [screenshotMode, setScreenshotMode] = useState<'fullpage' | 'component'>(cachedData?.screenshotMode || 'fullpage')
+  const [componentSelector, setComponentSelector] = useState(cachedData?.componentSelector || '')
 
   const [figmaSource, setFigmaSource] = useState<'link' | 'upload'>('link')
   const [uploadedImage, setUploadedImage] = useState<{
@@ -187,6 +191,8 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
       setViewportWidth(cachedData.viewportWidth)
       setViewportHeight(cachedData.viewportHeight)
       setComparisonMode(cachedData.comparisonMode)
+      setScreenshotMode(cachedData.screenshotMode || 'fullpage')
+      setComponentSelector(cachedData.componentSelector || '')
     }
   }, [cachedData])
 
@@ -196,6 +202,10 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
     if (websiteSource === 'url') {
       if (!websiteUrl) {
         toast.error('Please fill in the website URL')
+        return
+      }
+      if (screenshotMode === 'component' && !componentSelector.trim()) {
+        toast.error('Please provide a component selector')
         return
       }
     } else {
@@ -282,6 +292,8 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
           generate_html_report: true,
           force_refresh: forceRefresh,
           login_script: enableLogin ? loginScript : null,
+          screenshot_mode: screenshotMode,
+          component_selector: screenshotMode === 'component' ? componentSelector.trim() : null,
         },
       })
 
@@ -299,6 +311,8 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
           viewportWidth,
           viewportHeight,
           comparisonMode,
+          screenshotMode,
+          componentSelector: screenshotMode === 'component' ? componentSelector.trim() : '',
         }
       )
     } catch (error: any) {
@@ -626,6 +640,57 @@ await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout
                       </div>
                     )}
                   </div>
+
+                  {/* Screenshot Mode */}
+                  <div className="space-y-3">
+                    <p className="text-xs font-medium text-gray-700">Screenshot Mode</p>
+                    <div className="flex flex-col sm:flex-row gap-4">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="screenshotMode"
+                          value="fullpage"
+                          checked={screenshotMode === 'fullpage'}
+                          onChange={() => setScreenshotMode('fullpage')}
+                          className="text-emerald-600 focus:ring-emerald-500"
+                        />
+                        <span className="text-sm text-gray-700">FullPageScreenshot</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="screenshotMode"
+                          value="component"
+                          checked={screenshotMode === 'component'}
+                          onChange={() => setScreenshotMode('component')}
+                          className="text-emerald-600 focus:ring-emerald-500"
+                        />
+                        <span className="text-sm text-gray-700">Component Based Locator</span>
+                      </label>
+                    </div>
+
+                    {screenshotMode === 'component' && (
+                      <div className="pl-4 border-l-2 border-emerald-200">
+                        <label className="text-xs font-medium text-gray-700 mb-2 block">
+                          Comp absed selector provide the locator
+                        </label>
+                        <textarea
+                          value={componentSelector}
+                          onChange={(e) => setComponentSelector(e.target.value)}
+                          placeholder={`Example Locator or selector:
+'#hero-section'|'body'
+`}
+                          rows={2}
+                          className="w-full px-4 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-100 transition-all outline-none text-gray-900 placeholder-gray-400 text-sm font-mono"
+                          required={screenshotMode === 'component'}
+                        />
+
+                        <p className="text-xs text-gray-500 mt-2">
+                          Use Selectors for the particular compnent like id and etc
+                        </p>
+                      </div>
+                    )}
+                  </div>
                 </>
               ) : (
                 <div className="space-y-4">
@@ -668,6 +733,37 @@ await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout
               )}
             </div>
 
+            {websiteSource === 'url' && (
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="text-sm font-medium text-gray-700 mb-2 block">
+                    Viewport Width
+                  </label>
+                  <input
+                    type="number"
+                    value={viewportWidth}
+                    onChange={(e) => setViewportWidth(e.target.value)}
+                    className="w-full px-4 py-2.5 bg-gray-50 border-2 border-gray-200 rounded-lg focus:border-primary-500 focus:bg-white transition-all outline-none"
+                    min="320"
+                    max="3840"
+                  />
+                </div>
+                <div>
+                  <label className="text-sm font-medium text-gray-700 mb-2 block">
+                    Viewport Height
+                  </label>
+                  <input
+                    type="number"
+                    value={viewportHeight}
+                    onChange={(e) => setViewportHeight(e.target.value)}
+                    className="w-full px-4 py-2.5 bg-gray-50 border-2 border-gray-200 rounded-lg focus:border-primary-500 focus:bg-white transition-all outline-none"
+                    min="240"
+                    max="2160"
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Advanced Settings */}
             <div className="border border-gray-200 rounded-xl overflow-hidden">
                 <button
@@ -689,35 +785,6 @@ await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout
                 {showAdvanced && (
                   websiteSource === 'url' ? (
                     <div className="p-4 bg-white border-t border-gray-200 space-y-4">
-                      <div className="grid grid-cols-2 gap-4">
-                        <div>
-                          <label className="text-sm font-medium text-gray-700 mb-2 block">
-                            Viewport Width
-                          </label>
-                          <input
-                            type="number"
-                            value={viewportWidth}
-                            onChange={(e) => setViewportWidth(e.target.value)}
-                            className="w-full px-4 py-2.5 bg-gray-50 border-2 border-gray-200 rounded-lg focus:border-primary-500 focus:bg-white transition-all outline-none"
-                            min="320"
-                            max="3840"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-sm font-medium text-gray-700 mb-2 block">
-                            Viewport Height
-                          </label>
-                          <input
-                            type="number"
-                            value={viewportHeight}
-                            onChange={(e) => setViewportHeight(e.target.value)}
-                            className="w-full px-4 py-2.5 bg-gray-50 border-2 border-gray-200 rounded-lg focus:border-primary-500 focus:bg-white transition-all outline-none"
-                            min="240"
-                            max="2160"
-                          />
-                        </div>
-                      </div>
-
                       <div>
                         <label className="text-sm font-medium text-gray-700 mb-2 block">
                           Comparison Mode

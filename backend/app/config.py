@@ -51,8 +51,8 @@ class Settings(BaseSettings):
     
     # Website Capture
     PLAYWRIGHT_TIMEOUT: int = 30000  # 30 seconds
-    DEFAULT_VIEWPORT_WIDTH: int = 1920
-    DEFAULT_VIEWPORT_HEIGHT: int = 1080
+    DEFAULT_VIEWPORT_WIDTH: int = 1440
+    DEFAULT_VIEWPORT_HEIGHT: int = 1024
     
     # Comparison Settings
     COLOR_TOLERANCE: int = 5  # Delta E tolerance

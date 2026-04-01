@@ -39,8 +39,8 @@ class WebsiteInput(BaseModel):
 
 class ViewportConfig(BaseModel):
     """Viewport configuration for website capture."""
-    width: int = Field(1920, ge=320, le=3840)
-    height: int = Field(1080, ge=240, le=2160)
+    width: int = Field(1440, ge=320, le=3840)
+    height: int = Field(1024, ge=240, le=2160)
 
 
 class ToleranceConfig(BaseModel):
@@ -59,6 +59,14 @@ class ComparisonOptions(BaseModel):
     generate_html_report: bool = Field(True, description="Generate HTML report")
     force_refresh: bool = Field(False, description="Force refresh data from Figma, bypassing cache")
     login_script: Optional[str] = Field(None, description="Login script for private sites")
+    screenshot_mode: Literal["fullpage", "component"] = Field(
+        "fullpage",
+        description="Screenshot mode: full page or component-based selector capture"
+    )
+    component_selector: Optional[str] = Field(
+        None,
+        description="CSS selector used when screenshot_mode='component'"
+    )
 
 
 class WebsiteInput(BaseModel):
@@ -148,7 +156,7 @@ class ResponsiveComparisonRequest(BaseModel):
         default=[
             ResponsiveViewport(name="mobile", width=375, height=667),
             ResponsiveViewport(name="tablet", width=768, height=1024),
-            ResponsiveViewport(name="desktop", width=1920, height=1080),
+            ResponsiveViewport(name="desktop", width=1440, height=1024),
         ],
         description="List of viewports to test"
     )
@@ -196,8 +204,8 @@ class HistoryItem(BaseModel):
     figma_url: Optional[str] = None
     website_url: str
     viewport_name: str = "desktop"
-    viewport_width: int = 1920
-    viewport_height: int = 1080
+    viewport_width: int = 1440
+    viewport_height: int = 1024
     match_score: float = 0.0
     total_differences: int = 0
     critical_count: int = 0

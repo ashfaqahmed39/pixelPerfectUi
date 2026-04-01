@@ -336,8 +336,8 @@ FIGMA_REDIRECT_URI=http://localhost:8000/api/v1/oauth/callback
 # WEBSITE CAPTURE (Playwright)
 # ===========================================
 PLAYWRIGHT_TIMEOUT=30000
-DEFAULT_VIEWPORT_WIDTH=1920
-DEFAULT_VIEWPORT_HEIGHT=1080
+DEFAULT_VIEWPORT_WIDTH=1440
+DEFAULT_VIEWPORT_HEIGHT=1024
 
 # ===========================================
 # COMPARISON SETTINGS
@@ -458,7 +458,7 @@ response = requests.post(
         },
         "website_url": "https://example.com",
         "options": {
-            "viewport": {"width": 1920, "height": 1080},
+            "viewport": {"width": 1440, "height": 1024},
             "comparison_mode": "hybrid"
         }
     }
