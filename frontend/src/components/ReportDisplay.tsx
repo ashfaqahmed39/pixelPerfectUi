@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { ArrowLeft, Download, CheckCircle, AlertCircle, Info, Loader2, FileText, ImageOff, Layers, Sparkles, SplitSquareHorizontal } from 'lucide-react'
+import { ArrowLeft, Download, AlertCircle, AlertTriangle, Info, Loader2, FileText, ImageOff, Layers, Sparkles, SplitSquareHorizontal } from 'lucide-react'
 import axios from 'axios'
 import { toast } from 'react-toastify'
 import {
@@ -471,6 +471,11 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
   }
 
   const { summary } = report
+  const matchScore = Math.max(0, Math.min(100, summary.match_score))
+  const roundedMatchScore = Math.round(matchScore)
+  const scoreStrokeColor = matchScore >= 80 ? '#10b981' : matchScore >= 60 ? '#f59e0b' : '#ef4444'
+  const scoreLabelColor = matchScore >= 80 ? 'text-green-600' : matchScore >= 60 ? 'text-amber-600' : 'text-red-600'
+  const scoreLabel = matchScore >= 80 ? 'Excellent Match' : matchScore >= 60 ? 'Good Match' : 'Needs Attention'
 
   return (
     <div className="max-w-7xl mx-auto">
@@ -496,84 +501,109 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
         </div>
       </div>
 
-      {/* Match Score Card */}
-      <div className="card mb-6 text-center">
-        <h2 className="text-lg font-semibold text-gray-700 mb-4">Overall Match Score</h2>
-        <div className="relative inline-flex items-center justify-center">
-          <svg className="w-40 h-40 transform -rotate-90">
-            <circle
-              cx="80"
-              cy="80"
-              r="70"
-              stroke="#e5e7eb"
-              strokeWidth="12"
-              fill="none"
-            />
-            <circle
-              cx="80"
-              cy="80"
-              r="70"
-              stroke={summary.match_score >= 80 ? '#10b981' : summary.match_score >= 60 ? '#f59e0b' : '#ef4444'}
-              strokeWidth="12"
-              fill="none"
-              strokeDasharray={`${2 * Math.PI * 70}`}
-              strokeDashoffset={`${2 * Math.PI * 70 * (1 - summary.match_score / 100)}`}
-              strokeLinecap="round"
-            />
-          </svg>
-          <div className="absolute">
-            <p className="text-4xl font-bold text-gray-900">
-              {summary.match_score.toFixed(1)}%
-            </p>
-          </div>
-        </div>
-        <p className="text-sm text-gray-600 mt-4">
-          Based on visual similarity and structural comparison
-        </p>
-      </div>
-
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-        <div className="card">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-600 mb-1">Total Differences</p>
-              <p className="text-3xl font-bold text-gray-900">{summary.total_differences}</p>
+      {/* Redesigned Compact Summary Section */}
+      <section className="mb-8">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
+          <div className="flex flex-col lg:flex-row lg:items-center gap-6 lg:gap-8">
+            {/* Left: Score Widget */}
+            <div className="flex items-center gap-4">
+              <div className="relative flex items-center justify-center">
+                {/* Circular Progress */}
+                <svg className="w-32 h-24 -rotate-90" viewBox="0 0 100 100">
+                  {/* Background circle */}
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="40"
+                    fill="none"
+                    stroke="#e5e7eb"
+                    strokeWidth="8"
+                  />
+                  {/* Progress circle */}
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="40"
+                    fill="none"
+                    stroke={scoreStrokeColor}
+                    strokeWidth="8"
+                    strokeDasharray={`${2 * Math.PI * 40}`}
+                    strokeDashoffset={`${2 * Math.PI * 40 * (1 - matchScore / 100)}`}
+                    strokeLinecap="round"
+                  />
+                </svg>
+                {/* Score Text */}
+                <div className="absolute inset-0 flex flex-col items-center justify-center">
+                  <span className="text-2xl font-semibold text-gray-900">{roundedMatchScore}%</span>
+                </div>
+              </div>
+              <div>
+                <div className="text-sm text-gray-500 mb-0.5">Overall Match Score</div>
+                <div className={`text-xs ${scoreLabelColor}`}>{scoreLabel}</div>
+              </div>
             </div>
-            <Info className="w-8 h-8 text-gray-400" />
-          </div>
-        </div>
 
-        <div className="card border-l-4 border-red-500">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-600 mb-1">Critical</p>
-              <p className="text-3xl font-bold text-red-600">{summary.critical}</p>
-            </div>
-            <AlertCircle className="w-8 h-8 text-red-500" />
-          </div>
-        </div>
+            {/* Divider */}
+            <div className="hidden lg:block h-20 w-px bg-gray-200" />
 
-        <div className="card border-l-4 border-yellow-500">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-600 mb-1">Warnings</p>
-              <p className="text-3xl font-bold text-yellow-600">{summary.warnings}</p>
-            </div>
-            <AlertCircle className="w-8 h-8 text-yellow-500" />
-          </div>
-        </div>
+            {/* Right: Metrics Grid */}
+            <div className="flex-1 grid grid-cols-2 md:grid-cols-4 gap-4 items-center">
+              {/* Total Differences */}
+              <div className="relative flex justify-start">
+                <div className="flex items-center gap-2">
+                  {/* <div className="w-1 h-10 bg-gray-300 rounded-full" /> */}
+                  <div className="">
+                    <div className="text-2xl font-semibold text-gray-900 flex justify-center">{summary.total_differences}</div>
+                    <div className="text-xs text-gray-500 mt-0.5">Total Differences</div>
+                  </div>
+                </div>
+              </div>
 
-        <div className="card border-l-4 border-blue-500">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-600 mb-1">Info</p>
-              <p className="text-3xl font-bold text-blue-600">{summary.info}</p>
+              {/* Critical */}
+              <div className="relative flex justify-center">
+                <div className="flex items-center flex-1 gap-2">
+                  <div className="w-1 h-10 bg-red-600 rounded-full " />
+                  <div className="text-center w-full">
+                    <div className="flex items-center justify-center gap-1.5">
+                      <AlertCircle className="w-4 h-4 text-red-500" />
+                      <span className="text-2xl font-semibold text-gray-900">{summary.critical}</span>
+                    </div>
+                    <div className="text-xs text-gray-500 mt-0.5">Critical</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Warnings */}
+              <div className="relative flex justify-center">
+                <div className="flex items-center flex-1 gap-2">
+                  <div className="w-1 h-10 bg-yellow-500 rounded-full" />
+                  <div className="text-center w-full">
+                    <div className="flex items-center justify-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-amber-500" />
+                      <span className="text-2xl font-semibold text-gray-900">{summary.warnings}</span>
+                    </div>
+                    <div className="text-xs text-gray-500 mt-0.5">Warnings</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Info */}
+              <div className="relative flex justify-center">
+                <div className="flex items-center flex-1 gap-2">
+                  <div className="w-1 h-10 bg-blue-500 rounded-full" />
+                  <div className="text-center w-full">
+                    <div className="flex items-center justify-center gap-1.5">
+                      <Info className="w-4 h-4 text-blue-500" />
+                      <span className="text-2xl font-semibold text-gray-900">{summary.info}</span>
+                    </div>
+                    <div className="text-xs text-gray-500 mt-0.5">Info</div>
+                  </div>
+                </div>
+              </div>
             </div>
-            <CheckCircle className="w-8 h-8 text-blue-500" />
           </div>
         </div>
-      </div>
+      </section>
 
       {/* Visual Comparison */}
       {(report.figma_screenshot_url || report.website_screenshot_url) && (
