@@ -118,9 +118,16 @@ async def process_comparison_job(
         
         await asyncio.sleep(1)  # Allow user to read the message
         
+        if figma_input["type"] == "file":
+            figma_step_message = "Step 1 of 4: Fetching Figma Uploaded Image"
+            figma_current_step = "figma fetching"
+        else:
+            figma_step_message = "Step 1 of 4: Extracting Figma design data..."
+            figma_current_step = "figma extraction"
+
         job_storage.set_progress(job_id, ProgressUpdate(
-            job_id=job_id, status="processing", progress=15,
-            message="Step 1 of 4: Extracting Figma design data...", current_step="figma_extraction"
+            job_id=job_id, status="processing", progress=25,
+            message=figma_step_message, current_step=figma_current_step
         ))
         
         figma_extractor = FigmaExtractor()
@@ -164,9 +171,16 @@ async def process_comparison_job(
         
         await asyncio.sleep(1)  # Allow user to read the message
         
+        if website_input["type"] == "file":
+            website_step_message = "Step 2 of 4: Fetching Website Uploaded Image"
+            website_current_step = "website fetch"
+        else:
+            website_step_message = "Step 2 of 4: Navigating and Capturing website screenshot..."
+            website_current_step = "website capture"
+
         job_storage.set_progress(job_id, ProgressUpdate(
-            job_id=job_id, status="processing", progress=40,
-            message="Step 2 of 4: Capturing website screenshot...", current_step="website_capture"
+            job_id=job_id, status="processing", progress=50,
+            message=website_step_message, current_step=website_current_step
         ))
         
         if website_input["type"] == "url":
@@ -222,8 +236,8 @@ async def process_comparison_job(
         await asyncio.sleep(1)  # Allow user to read the message
         
         job_storage.set_progress(job_id, ProgressUpdate(
-            job_id=job_id, status="processing", progress=65,
-            message="Step 3 of 4: Performing visual comparison...", current_step="visual_comparison"
+            job_id=job_id, status="processing", progress=75,
+            message="Step 3 of 4: Performing visual comparison...", current_step="visual comparison"
         ))
         
         comparator = UIComparator(
@@ -237,8 +251,8 @@ async def process_comparison_job(
         await asyncio.sleep(1)  # Allow user to read the message
         
         job_storage.set_progress(job_id, ProgressUpdate(
-            job_id=job_id, status="processing", progress=85,
-            message="Step 4 of 4: Generating reports...", current_step="report_generation"
+            job_id=job_id, status="processing", progress=95,
+            message="Step 4 of 4: Generating reports...", current_step="report generation"
         ))
         
         report_generator = ReportGenerator()
