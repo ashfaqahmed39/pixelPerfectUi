@@ -1,39 +1,106 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { ArrowLeft, Download, AlertCircle, AlertTriangle, Info, Loader2, FileText, ImageOff, Layers, Sparkles, SplitSquareHorizontal , TrendingUp} from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
 import axios from 'axios'
 import { toast } from 'react-toastify'
-import {
-  ReactCompareSlider,
-  ReactCompareSliderImage
-} from 'react-compare-slider'
 import DiffViewer from './DiffViewer'
+import UserViewReport from './UserViewReport'
 import { useAuth } from '../context/AuthContext'
+import { fetchUserViewReport } from '../services/userViewReportService'
+import type { DiffReport, UserViewReportResponse } from '../types/report'
 
 interface ReportDisplayProps {
   jobId: string
   onBack: () => void
   fromHistory?: boolean  // If true, skip progress polling and fetch report directly
+  retryFormData?: {
+    figmaUrl: string
+    figmaToken: string
+    figmaNodeId?: string
+    websiteUrl: string
+    viewportWidth: string
+    viewportHeight: string
+    comparisonMode: string
+    screenshotMode?: 'fullpage' | 'component'
+    componentSelector?: string
+    loginScript?: string
+  } | null
 }
 
-interface DiffReport {
-  job_id: string
-  status: string
-  summary: {
-    total_differences: number
-    critical: number
-    warnings: number
-    info: number
-    match_score: number
+const COMPONENT_SELECTOR_SUGGESTION_KEY = 'pixel_perfect_component_selector_suggestion'
+interface SelectorSuggestionPayload {
+  selector: string
+  autoRetry?: boolean
+}
+
+const stripComparisonFailedPrefix = (message: string): string =>
+  (message || '').replace(/^Comparison Failed:\s*/i, '').trim()
+
+const extractSelectorOptions = (message: string): string[] => {
+  const marker = 'SELECTOR_OPTIONS_JSON='
+  const markerIndex = message.indexOf(marker)
+  if (markerIndex === -1) return []
+
+  const afterMarker = message.slice(markerIndex + marker.length).trimStart()
+  if (!afterMarker.startsWith('[')) return []
+
+  let depth = 0
+  let inString = false
+  let escaping = false
+  let endIndex = -1
+
+  for (let i = 0; i < afterMarker.length; i += 1) {
+    const ch = afterMarker[i]
+
+    if (inString) {
+      if (escaping) {
+        escaping = false
+      } else if (ch === '\\') {
+        escaping = true
+      } else if (ch === '"') {
+        inString = false
+      }
+      continue
+    }
+
+    if (ch === '"') {
+      inString = true
+      continue
+    }
+    if (ch === '[') {
+      depth += 1
+      continue
+    }
+    if (ch === ']') {
+      depth -= 1
+      if (depth === 0) {
+        endIndex = i + 1
+        break
+      }
+    }
   }
-  differences: any[]
-  figma_screenshot_url?: string
-  website_screenshot_url?: string
-  visual_diff_url?: string
-  report_html_url?: string
-  error?: string
+
+  if (endIndex === -1) return []
+
+  try {
+    const parsed = JSON.parse(afterMarker.slice(0, endIndex))
+    if (!Array.isArray(parsed)) return []
+    const normalized = parsed
+      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .filter(Boolean)
+    return Array.from(new Set(normalized))
+  } catch {
+    return []
+  }
 }
 
-export default function ReportDisplay({ jobId, onBack, fromHistory = false }: ReportDisplayProps) {
+export default function ReportDisplay({
+  jobId,
+  onBack,
+  fromHistory = false,
+  retryFormData = null
+}: ReportDisplayProps) {
+  const navigate = useNavigate()
   const { refreshUser } = useAuth()
   const [report, setReport] = useState<DiffReport | null>(null)
   const [progress, setProgress] = useState(0)
@@ -55,10 +122,29 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
   const [figmaImageError, setFigmaImageError] = useState(false)
   const [websiteImageError, setWebsiteImageError] = useState(false)
   const [toastShown, setToastShown] = useState(false)
+  const [retryingSelector, setRetryingSelector] = useState<string | null>(null)
   const [diffFilter, setDiffFilter] = useState<'all' | 'critical' | 'warning'>('all')
+  const [userDiffFilter, setUserDiffFilter] = useState<'all' | 'critical' | 'warning'>('all')
+  const [activeReportView, setActiveReportView] = useState<'developer' | 'user'>('developer')
+  const [userViewReport, setUserViewReport] = useState<UserViewReportResponse | null>(null)
+  const [userViewLoading, setUserViewLoading] = useState(false)
+  const [userViewError, setUserViewError] = useState<string | null>(null)
   const differencesSectionRef = useRef<HTMLDivElement>(null)
+  const userDifferencesSectionRef = useRef<HTMLDivElement>(null)
+  const userViewRequestStateRef = useRef<{ jobId: string; hasAttempted: boolean }>({
+    jobId,
+    hasAttempted: false
+  })
 
   const scrollToDifferencesWithFilter = (filter: 'all' | 'critical' | 'warning') => {
+    if (activeReportView === 'user') {
+      setUserDiffFilter(filter)
+      requestAnimationFrame(() => {
+        userDifferencesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      })
+      return
+    }
+
     setDiffFilter(filter)
     requestAnimationFrame(() => {
       differencesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -236,8 +322,20 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
           reportFetched = false  // Allow retry
           return 'pending'
         }
+        try {
+          const progressResponse = await axios.get(`/api/v1/progress/${jobId}`)
+          if (progressResponse?.data?.status === 'failed') {
+            const failedMessage = stripComparisonFailedPrefix(progressResponse.data.message || 'Comparison failed')
+            setError(failedMessage || 'Comparison failed')
+            setLoading(false)
+            return 'error'
+          }
+        } catch {
+          // Ignore progress fallback errors and continue with generic handling.
+        }
         console.error('Error fetching report:', err)
-        setError('Failed to load report')
+        const fallbackDetail = err?.response?.data?.detail
+        setError(fallbackDetail || 'Failed to load report')
         setLoading(false)
         return 'error'
       }
@@ -251,7 +349,16 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
         setCurrentStep(response.data.current_step || '')
         console.log('Progress update:', response.data.status, response.data.progress + '%', response.data.message)
 
-        if ((response.data.status === 'completed' || response.data.status === 'failed') && !reportFetched) {
+        if (response.data.status === 'failed' && !reportFetched) {
+          reportFetched = true
+          clearInterval(progressInterval)
+          const failedMessage = stripComparisonFailedPrefix(response.data.message || 'Comparison failed')
+          setError(failedMessage || 'Comparison failed')
+          setLoading(false)
+          return
+        }
+
+        if (response.data.status === 'completed' && !reportFetched) {
           reportFetched = true
           clearInterval(progressInterval)
           await fetchReport(false)
@@ -262,7 +369,7 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
         // For direct URL access or history items without progress info, try report endpoint directly
         const reportResult = await fetchReport(true)
         if (reportResult !== 'ok') {
-          setError(`Failed to fetch progress: ${err.message}`)
+          setError((prev) => prev || `Failed to fetch progress: ${err.message}`)
           setLoading(false)
         }
       }
@@ -283,6 +390,45 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
       clearInterval(progressInterval)
     }
   }, [jobId])
+
+  useEffect(() => {
+    setActiveReportView('developer')
+    setUserViewReport(null)
+    setUserViewError(null)
+    setUserViewLoading(false)
+    setUserDiffFilter('all')
+    userViewRequestStateRef.current = { jobId, hasAttempted: false }
+  }, [jobId])
+
+  const loadUserViewReport = useCallback(async (forceRetry = false) => {
+    if (!report || report.status !== 'completed' || userViewLoading) return
+
+    const requestState = userViewRequestStateRef.current
+    if (!forceRetry && requestState.jobId === jobId && requestState.hasAttempted) return
+
+    userViewRequestStateRef.current = { jobId, hasAttempted: true }
+    setUserViewLoading(true)
+    setUserViewError(null)
+
+    try {
+      const response = await fetchUserViewReport(jobId)
+      setUserViewReport(response)
+      if (response.status === 'error' && response.error) {
+        setUserViewError(response.error)
+      }
+    } catch (err: any) {
+      const message = err?.response?.data?.detail || 'Failed to generate user-friendly report.'
+      setUserViewError(message)
+    } finally {
+      setUserViewLoading(false)
+    }
+  }, [jobId, report, userViewLoading])
+
+  useEffect(() => {
+    if (activeReportView === 'user' && report?.status === 'completed') {
+      loadUserViewReport(false)
+    }
+  }, [activeReportView, report?.status, loadUserViewReport])
 
   const downloadReport = () => {
     if (report?.report_html_url) {
@@ -332,6 +478,103 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
     } catch (err) {
       toast.error('Failed to download PDF report')
       console.error('PDF download error:', err)
+    }
+  }
+
+  const retryComparisonWithSelector = async (selector: string) => {
+    const normalizedSelector = selector.trim()
+    if (!normalizedSelector) return
+
+    if (!retryFormData) {
+      const payload: SelectorSuggestionPayload = { selector: normalizedSelector, autoRetry: true }
+      localStorage.setItem(COMPONENT_SELECTOR_SUGGESTION_KEY, JSON.stringify(payload))
+      toast.info('Selector selected. Opening form to retry.')
+      onBack()
+      return
+    }
+
+    if (!retryFormData.figmaUrl || !retryFormData.websiteUrl) {
+      toast.error('Missing comparison inputs. Please retry from input form.')
+      onBack()
+      return
+    }
+
+    setRetryingSelector(normalizedSelector)
+    setError(null)
+    setProgress(5)
+    setDisplayProgress(5)
+    setCurrentStep('retrying')
+    setProgressMessage('Step 1 of 4: Retrying with selected selector...')
+    setLoading(true)
+    try {
+      let accessToken = retryFormData.figmaToken || ''
+      try {
+        const tokenResponse = await axios.get('/api/v1/oauth/token')
+        const oauthToken = tokenResponse?.data?.access_token
+        if (typeof oauthToken === 'string' && oauthToken.trim()) {
+          accessToken = oauthToken.trim()
+        }
+      } catch {
+        // Keep existing token fallback.
+      }
+
+      if (!accessToken) {
+        toast.error('No Figma token found for auto-retry. Please retry from input form.')
+        onBack()
+        return
+      }
+
+      const viewportWidth = Number.parseInt(retryFormData.viewportWidth || '1440', 10)
+      const viewportHeight = Number.parseInt(retryFormData.viewportHeight || '1024', 10)
+      const safeWidth = Number.isFinite(viewportWidth) ? viewportWidth : 1440
+      const safeHeight = Number.isFinite(viewportHeight) ? viewportHeight : 1024
+      const normalizedLoginScript = (retryFormData.loginScript || '').trim()
+
+      const response = await axios.post('/api/v1/compare', {
+        figma_input: {
+          type: 'url',
+          value: retryFormData.figmaUrl,
+          access_token: accessToken,
+          ...(retryFormData.figmaNodeId ? { node_id: retryFormData.figmaNodeId } : {}),
+        },
+        website_input: {
+          type: 'url',
+          value: retryFormData.websiteUrl,
+        },
+        options: {
+          viewport: {
+            width: safeWidth,
+            height: safeHeight,
+          },
+          comparison_mode: retryFormData.comparisonMode || 'hybrid',
+          tolerance: {
+            color: 5,
+            spacing: 2,
+            dimension: 2,
+          },
+          include_screenshots: true,
+          generate_html_report: true,
+          force_refresh: false,
+          login_script: normalizedLoginScript || null,
+          screenshot_mode: 'component',
+          component_selector: normalizedSelector,
+        },
+      })
+
+      const nextJobId = response?.data?.job_id
+      if (!nextJobId || typeof nextJobId !== 'string') {
+        throw new Error('Invalid retry response')
+      }
+
+      toast.success('Retry started with selected selector.')
+      navigate(`/result/${nextJobId}`, { state: { fromHistory: false } })
+    } catch (err: any) {
+      const message = err?.response?.data?.detail || 'Failed to retry comparison with selected selector.'
+      setLoading(false)
+      setError(message)
+      toast.error(message)
+    } finally {
+      setRetryingSelector(null)
     }
   }
 
@@ -391,11 +634,28 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
   if (error || !report) {
     // Parse error for user-friendly display
     const errorMessage = error || 'Failed to load report'
-    const isRateLimit = errorMessage.includes('429') || errorMessage.toLowerCase().includes('too many requests')
-    const isForbidden = errorMessage.includes('403') || errorMessage.toLowerCase().includes('forbidden')
-    const isAuthError = errorMessage.includes('401') || errorMessage.toLowerCase().includes('unauthorized')
-    const isNotFound = errorMessage.includes('404') || errorMessage.toLowerCase().includes('not found')
-    const isTimeout = errorMessage.toLowerCase().includes('timeout')
+    const normalizedError = errorMessage.toLowerCase()
+    const selectorOptions = extractSelectorOptions(errorMessage)
+    const isRateLimit = errorMessage.includes('429') || normalizedError.includes('too many requests')
+    const isForbidden = errorMessage.includes('403') || normalizedError.includes('forbidden')
+    const isAuthError = errorMessage.includes('401') || normalizedError.includes('unauthorized')
+    const isMultipleComponentSelectorError =
+      selectorOptions.length > 1 ||
+      (
+        normalizedError.includes('component selector') &&
+        normalizedError.includes('multiple') &&
+        normalizedError.includes('visible')
+      )
+    const isComponentSelectorError =
+      normalizedError.includes('component selector') &&
+      (
+        normalizedError.includes('not found') ||
+        normalizedError.includes('not visible') ||
+        normalizedError.includes('invalid') ||
+        normalizedError.includes('multiple')
+      )
+    const isNotFound = errorMessage.includes('404') || normalizedError.includes('not found')
+    const isTimeout = normalizedError.includes('timeout')
     
     let errorTitle = 'Comparison Failed'
     let errorDescription = errorMessage
@@ -417,6 +677,16 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
       errorDescription = 'Your Figma token is invalid or has expired.'
       suggestion = 'Please reconnect with OAuth or generate a new personal access token.'
       icon = '🔑'
+    } else if (isMultipleComponentSelectorError) {
+      errorTitle = 'Multiple Components Found'
+      errorDescription = 'Your selector matched multiple visible components. Choose one selector below, then retry.'
+      suggestion = 'Pick the most specific selector button to continue with component screenshot mode.'
+      icon = '🧭'
+    } else if (isComponentSelectorError) {
+      errorTitle = 'Component Selector Not Found'
+      errorDescription = 'The provided component selector did not match any visible element on the target page.'
+      suggestion = 'Try a more specific selector except css class, confirm the element is visible after page load, then run again.'
+      icon = '🎯'
     } else if (isNotFound) {
       errorTitle = 'Design Not Found'
       errorDescription = 'The Figma file or frame could not be found.'
@@ -441,6 +711,27 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
             <p className="text-sm text-primary-600 mb-6 max-w-lg mx-auto bg-primary-50 px-4 py-2 rounded-lg inline-block">
               💡 {suggestion}
             </p>
+          )}
+          {selectorOptions.length > 0 && (
+            <div className="max-w-3xl mx-auto mb-6">
+              <p className="text-sm font-semibold text-gray-800 mb-3">Choose a selector to proceed:</p>
+              <div className="grid gap-2">
+                {selectorOptions.map((selector, idx) => (
+                  <button
+                    key={`${selector}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      void retryComparisonWithSelector(selector)
+                    }}
+                    disabled={Boolean(retryingSelector)}
+                    className="w-full text-left px-4 py-2 border border-gray-300 rounded-lg bg-white hover:bg-gray-50 text-sm font-mono text-gray-800"
+                    title={selector}
+                  >
+                    {retryingSelector === selector ? 'Starting retry...' : selector}
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
           <div className="mt-4">
             <button onClick={onBack} className="btn-primary">
@@ -510,216 +801,218 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
         </div>
       </div>
 
-      {/* Redesigned Compact Summary Section */}
-      <section className="mb-4">
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
-          <div className="flex flex-col lg:flex-row lg:items-center gap-6 lg:gap-8">
-            {/* Left: Score Widget */}
-            <div className="flex items-center gap-4">
-              <div className="relative flex items-center justify-center">
-                {/* Circular Progress */}
-                <svg className="w-32 h-24 -rotate-90" viewBox="0 0 100 100">
-                  {/* Background circle */}
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r="40"
-                    fill="none"
-                    stroke="#e5e7eb"
-                    strokeWidth="8"
-                  />
-                  {/* Progress circle */}
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r="40"
-                    fill="none"
-                    stroke={scoreStrokeColor}
-                    strokeWidth="8"
-                    strokeDasharray={`${2 * Math.PI * 40}`}
-                    strokeDashoffset={`${2 * Math.PI * 40 * (1 - matchScore / 100)}`}
-                    strokeLinecap="round"
-                  />
-                </svg>
-                {/* Score Text */}
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="text-2xl font-semibold text-gray-900">{roundedMatchScore}%</span>
+      <>
+          {/* Redesigned Compact Summary Section */}
+          <section className="mb-4">
+            <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
+              <div className="flex flex-col lg:flex-row lg:items-center gap-6 lg:gap-8">
+                {/* Left: Score Widget */}
+                <div className="flex items-center gap-4">
+                  <div className="relative flex items-center justify-center">
+                    {/* Circular Progress */}
+                    <svg className="w-32 h-24 -rotate-90" viewBox="0 0 100 100">
+                      {/* Background circle */}
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r="40"
+                        fill="none"
+                        stroke="#e5e7eb"
+                        strokeWidth="8"
+                      />
+                      {/* Progress circle */}
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r="40"
+                        fill="none"
+                        stroke={scoreStrokeColor}
+                        strokeWidth="8"
+                        strokeDasharray={`${2 * Math.PI * 40}`}
+                        strokeDashoffset={`${2 * Math.PI * 40 * (1 - matchScore / 100)}`}
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                    {/* Score Text */}
+                    <div className="absolute inset-0 flex flex-col items-center justify-center">
+                      <span className="text-2xl font-semibold text-gray-900">{roundedMatchScore}%</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-sm text-gray-500 mb-0.5">Overall Match Score</div>
+                    <div className={`text-xs ${scoreLabelColor}`}>{scoreLabel}</div>
+                  </div>
                 </div>
-              </div>
-              <div>
-                <div className="text-sm text-gray-500 mb-0.5">Overall Match Score</div>
-                <div className={`text-xs ${scoreLabelColor}`}>{scoreLabel}</div>
+
+                {/* Divider */}
+                <div className="hidden lg:block h-20 w-px bg-gray-200" />
+
+                {/* Right: Metrics Grid */}
+                <div className="flex-1 grid grid-cols-2 md:grid-cols-4 gap-4 items-center">
+                  {/* Total Differences */}
+                  <button
+                    type="button"
+                    onClick={() => scrollToDifferencesWithFilter('all')}
+                    className="relative flex justify-start w-full rounded-lg px-2 py-1 cursor-pointer hover:bg-gray-100/70 transition-colors"
+                  >
+                    <div className="flex items-center gap-2">
+                      <div className="flex items-center justify-center gap-1.5">
+                        <div className="w-10 h-10 bg-gradient-to-br from-slate-600 to-gray-700 rounded-xl flex items-center justify-center shadow-lg flex-shrink-0">
+                          <TrendingUp className="w-6 h-6 text-white" />
+                        </div>
+                        <div className="text-2xl font-semibold text-gray-900 flex justify-center">{summary.total_differences}</div>
+                        <div className="text-xs text-gray-500 mt-0.5">Total Differences</div>
+                      </div>
+                    </div>
+                  </button>
+
+                  {/* Critical */}
+                  <button
+                    type="button"
+                    onClick={() => scrollToDifferencesWithFilter('critical')}
+                    className="relative flex justify-center rounded-lg px-2 py-1 border border-red-50 bg-red-50/70 shadow-sm w-full cursor-pointer hover:bg-red-100/70 transition-colors"
+                  >
+                    <div className="flex items-center flex-1 gap-2">
+                      <div className="w-1 h-10 bg-red-600 rounded-full " />
+                      <div className="text-center w-full">
+                        <div className="flex items-center justify-center gap-1.5">
+                          <AlertCircle className="w-4 h-4 text-red-500" />
+                          <span className="text-2xl font-semibold text-gray-900">{summary.critical}</span>
+                        </div>
+                        <div className="text-xs text-gray-500 mt-0.5">Critical</div>
+                      </div>
+                    </div>
+                  </button>
+
+                  {/* Warnings */}
+                  <button
+                    type="button"
+                    onClick={() => scrollToDifferencesWithFilter('warning')}
+                    className="relative flex justify-center rounded-lg px-2 py-1 border border-amber-50 bg-amber-50/70 shadow-sm w-full cursor-pointer hover:bg-amber-100/70 transition-colors"
+                  >
+                    <div className="flex items-center flex-1 gap-2">
+                      <div className="w-1 h-10 bg-yellow-500 rounded-full" />
+                      <div className="text-center w-full">
+                        <div className="flex items-center justify-center gap-1.5">
+                          <AlertTriangle className="w-4 h-4 text-amber-500" />
+                          <span className="text-2xl font-semibold text-gray-900">{summary.warnings}</span>
+                        </div>
+                        <div className="text-xs text-gray-500 mt-0.5">Warnings</div>
+                      </div>
+                    </div>
+                  </button>
+
+                  {/* Info */}
+                  <div className="relative flex justify-center rounded-lg px-2 py-1 border border-blue-50 bg-blue-50/70 shadow-sm">
+                    <div className="flex items-center flex-1 gap-2">
+                      <div className="w-1 h-10 bg-blue-500 rounded-full" />
+                      <div className="text-center w-full">
+                        <div className="flex items-center justify-center gap-1.5">
+                          <Info className="w-4 h-4 text-blue-500" />
+                          <span className="text-2xl font-semibold text-gray-900">{summary.info}</span>
+                        </div>
+                        <div className="text-xs text-gray-500 mt-0.5">Info</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
+          </section>
 
-            {/* Divider */}
-            <div className="hidden lg:block h-20 w-px bg-gray-200" />
-
-            {/* Right: Metrics Grid */}
-            <div className="flex-1 grid grid-cols-2 md:grid-cols-4 gap-4 items-center">
-              {/* Total Differences */}
-              <button
-                type="button"
-                onClick={() => scrollToDifferencesWithFilter('all')}
-                className="relative flex justify-start w-full rounded-lg px-2 py-1 cursor-pointer hover:bg-gray-100/70 transition-colors"
-              >
-                <div className="flex items-center gap-2">
-                  {/* <div className="w-1 h-10 bg-gray-300 rounded-full" /> */}
-                  <div className="flex items-center justify-center gap-1.5">
-                      <TrendingUp className="w-6 h-6 text-gray-500" />
-                    <div className="text-2xl font-semibold text-gray-900 flex justify-center">{summary.total_differences}</div>
-                    <div className="text-xs text-gray-500 mt-0.5">Total Differences</div>
+          {/* Visual Comparison */}
+          {(report.figma_screenshot_url || report.website_screenshot_url) && (
+            <div className="card mb-6">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-xl font-bold text-gray-900">
+                  Visual Comparison
+                </h3>
+                {report.figma_screenshot_url && report.website_screenshot_url && !figmaImageError && !websiteImageError && (
+                  <div className="flex bg-gray-100 rounded-lg p-1">
+                    <button
+                      onClick={() => setViewMode('split')}
+                      className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
+                        viewMode === 'split' 
+                          ? 'bg-white text-gray-900 shadow-sm' 
+                          : 'text-gray-600 hover:text-gray-900'
+                      }`}
+                    >
+                      <SplitSquareHorizontal className="w-3.5 h-3.5" />
+                      Split
+                    </button>
+                    <button
+                      onClick={() => setViewMode('sideBySide')}
+                      className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all ${
+                        viewMode === 'sideBySide' 
+                          ? 'bg-white text-gray-900 shadow-sm' 
+                          : 'text-gray-600 hover:text-gray-900'
+                      }`}
+                    >
+                      Side by Side
+                    </button>
+                    <button
+                      onClick={() => setViewMode('overlay')}
+                      className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
+                        viewMode === 'overlay' 
+                          ? 'bg-white text-gray-900 shadow-sm' 
+                          : 'text-gray-600 hover:text-gray-900'
+                      }`}
+                    >
+                      <Layers className="w-3.5 h-3.5" />
+                      Overlay
+                    </button>
+                    <button
+                      onClick={() => setViewMode('difference')}
+                      className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
+                        viewMode === 'difference' 
+                          ? 'bg-white text-gray-900 shadow-sm' 
+                          : 'text-gray-600 hover:text-gray-900'
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Difference
+                    </button>
                   </div>
-                </div>
-              </button>
-
-              {/* Critical */}
-              <button
-                type="button"
-                onClick={() => scrollToDifferencesWithFilter('critical')}
-                className="relative flex justify-center rounded-lg px-2 py-1 border border-red-50 bg-red-50/70 shadow-sm w-full cursor-pointer hover:bg-red-100/70 transition-colors"
-              >
-                <div className="flex items-center flex-1 gap-2">
-                  <div className="w-1 h-10 bg-red-600 rounded-full " />
-                  <div className="text-center w-full">
-                    <div className="flex items-center justify-center gap-1.5">
-                      <AlertCircle className="w-4 h-4 text-red-500" />
-                      <span className="text-2xl font-semibold text-gray-900">{summary.critical}</span>
-                    </div>
-                    <div className="text-xs text-gray-500 mt-0.5">Critical</div>
-                  </div>
-                </div>
-              </button>
-
-              {/* Warnings */}
-              <button
-                type="button"
-                onClick={() => scrollToDifferencesWithFilter('warning')}
-                className="relative flex justify-center rounded-lg px-2 py-1 border border-amber-50 bg-amber-50/70 shadow-sm w-full cursor-pointer hover:bg-amber-100/70 transition-colors"
-              >
-                <div className="flex items-center flex-1 gap-2">
-                  <div className="w-1 h-10 bg-yellow-500 rounded-full" />
-                  <div className="text-center w-full">
-                    <div className="flex items-center justify-center gap-1.5">
-                      <AlertTriangle className="w-4 h-4 text-amber-500" />
-                      <span className="text-2xl font-semibold text-gray-900">{summary.warnings}</span>
-                    </div>
-                    <div className="text-xs text-gray-500 mt-0.5">Warnings</div>
-                  </div>
-                </div>
-              </button>
-
-              {/* Info */}
-              <div className="relative flex justify-center rounded-lg px-2 py-1 border border-blue-50 bg-blue-50/70 shadow-sm">
-                <div className="flex items-center flex-1 gap-2">
-                  <div className="w-1 h-10 bg-blue-500 rounded-full" />
-                  <div className="text-center w-full">
-                    <div className="flex items-center justify-center gap-1.5">
-                      <Info className="w-4 h-4 text-blue-500" />
-                      <span className="text-2xl font-semibold text-gray-900">{summary.info}</span>
-                    </div>
-                    <div className="text-xs text-gray-500 mt-0.5">Info</div>
-                  </div>
-                </div>
+                )}
               </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Visual Comparison */}
-      {(report.figma_screenshot_url || report.website_screenshot_url) && (
-        <div className="card mb-6">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-xl font-bold text-gray-900">
-              Visual Comparison
-            </h3>
-            {report.figma_screenshot_url && report.website_screenshot_url && !figmaImageError && !websiteImageError && (
-              <div className="flex bg-gray-100 rounded-lg p-1">
-                <button
-                  onClick={() => setViewMode('split')}
-                  className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
-                    viewMode === 'split' 
-                      ? 'bg-white text-gray-900 shadow-sm' 
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  <SplitSquareHorizontal className="w-3.5 h-3.5" />
-                  Split
-                </button>
-                <button
-                  onClick={() => setViewMode('sideBySide')}
-                  className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all ${
-                    viewMode === 'sideBySide' 
-                      ? 'bg-white text-gray-900 shadow-sm' 
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  Side by Side
-                </button>
-                <button
-                  onClick={() => setViewMode('overlay')}
-                  className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
-                    viewMode === 'overlay' 
-                      ? 'bg-white text-gray-900 shadow-sm' 
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  Overlay
-                </button>
-                <button
-                  onClick={() => setViewMode('difference')}
-                  className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
-                    viewMode === 'difference' 
-                      ? 'bg-white text-gray-900 shadow-sm' 
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Difference
-                </button>
-              </div>
-            )}
-          </div>
-          
-          {/* Labels - Always at top for all view modes */}
-          {report.figma_screenshot_url && report.website_screenshot_url && !figmaImageError && !websiteImageError && (
-            <div className="mb-4">
-              {viewMode === 'overlay' && (
-                <div className="flex justify-center gap-6 text-sm text-gray-600">
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 rounded-full bg-purple-500"></div>
-                    <span>Figma Design (Base)</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 rounded-full bg-emerald-500"></div>
-                    <span>Website (Overlay)</span>
-                  </div>
+              
+              {/* Labels - Always at top for all view modes */}
+              {report.figma_screenshot_url && report.website_screenshot_url && !figmaImageError && !websiteImageError && (
+                <div className="mb-4">
+                  {viewMode === 'overlay' && (
+                    <div className="flex justify-center gap-6 text-sm text-gray-600">
+                      <div className="flex items-center gap-2">
+                        <div className="w-3 h-3 rounded-full bg-purple-500"></div>
+                        <span>Figma Design (Base)</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="w-3 h-3 rounded-full bg-emerald-500"></div>
+                        <span>Website (Overlay)</span>
+                      </div>
+                    </div>
+                  )}
+                  {viewMode === 'difference' && (
+                    <div className="flex justify-center gap-6 text-sm text-gray-600">
+                      <div className="flex items-center gap-2">
+                        <div className="w-3 h-3 rounded-full bg-red-500"></div>
+                        <span>Only in Figma (Red)</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="w-3 h-3 rounded-full bg-blue-500"></div>
+                        <span>Only in Website (Blue)</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="w-3 h-3 rounded-full bg-white ring-1 ring-gray-600"></div>
+                        <span>Matching Areas (white)</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
-              {viewMode === 'difference' && (
-                <div className="flex justify-center gap-6 text-sm text-gray-600">
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 rounded-full bg-red-500"></div>
-                    <span>Only in Figma (Red)</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 rounded-full bg-blue-500"></div>
-                    <span>Only in Website (Blue)</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 rounded-full bg-white ring-1 ring-gray-600"></div>
-                    <span>Matching Areas (white)</span>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-          
-          {/* Show split view first (default) */}
-          {report.figma_screenshot_url && report.website_screenshot_url && !figmaImageError && !websiteImageError && viewMode === 'split' ? (
-            <div className="space-y-3">
+              
+              {/* Show split view first (default) */}
+              {report.figma_screenshot_url && report.website_screenshot_url && !figmaImageError && !websiteImageError && viewMode === 'split' ? (
+                <div className="space-y-3">
               {/* Instructions */}
               <div className="p-3 bg-gray-50 rounded-lg text-center">
                 <p className="text-sm text-gray-600">
@@ -926,19 +1219,61 @@ export default function ReportDisplay({ jobId, onBack, fromHistory = false }: Re
               </div>
             </div>
           ) : null}
-        </div>
-      )}
+            </div>
+          )}
 
-      {/* Differences List */}
-      {report.differences && report.differences.length > 0 && (
-        <div ref={differencesSectionRef} id="detected-differences">
-          <DiffViewer
-            differences={report.differences}
-            activeFilter={diffFilter}
-            onFilterChange={setDiffFilter}
-          />
-        </div>
-      )}
+          <section className="mb-4">
+            <div className="inline-flex items-center bg-gray-100 rounded-lg p-1">
+              <button
+                onClick={() => setActiveReportView('developer')}
+                className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
+                  activeReportView === 'developer'
+                    ? 'bg-white text-gray-900 shadow-sm'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                Developer View
+              </button>
+              <button
+                onClick={() => setActiveReportView('user')}
+                className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
+                  activeReportView === 'user'
+                    ? 'bg-white text-gray-900 shadow-sm'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                User View
+              </button>
+            </div>
+          </section>
+
+          {activeReportView === 'developer' ? (
+            <>
+              {/* Differences List */}
+              {report.differences && report.differences.length > 0 && (
+                <div ref={differencesSectionRef} id="detected-differences">
+                  <DiffViewer
+                    differences={report.differences}
+                    activeFilter={diffFilter}
+                    onFilterChange={setDiffFilter}
+                  />
+                </div>
+              )}
+            </>
+          ) : (
+            <UserViewReport
+              rawReport={report}
+              userViewReport={userViewReport}
+              loading={userViewLoading}
+              error={userViewError}
+              onRetry={() => loadUserViewReport(true)}
+              activeFilter={userDiffFilter}
+              onFilterChange={setUserDiffFilter}
+              differencesSectionRef={userDifferencesSectionRef}
+            />
+          )}
+        </>
+      
     </div>
   )
 }

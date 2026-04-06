@@ -121,6 +121,51 @@ class DiffReport(BaseModel):
     error: Optional[str] = None
 
 
+class UserViewSeverity(str, Enum):
+    """Supported severity groupings for user-view reports."""
+    CRITICAL = "critical"
+    WARNING = "warning"
+    INFO = "info"
+
+
+class UserViewIssue(BaseModel):
+    """Formatted issue item for user-view reports."""
+    title: str
+    selector: Optional[str] = None
+    issue: str
+    figma: Optional[str] = None
+    website: Optional[str] = None
+
+
+class UserViewSection(BaseModel):
+    """Grouped section for user-view reports."""
+    severity: UserViewSeverity
+    count: int = 0
+    issues: List[UserViewIssue] = Field(default_factory=list)
+
+
+class UserViewSummary(BaseModel):
+    """Summary block for user-view reports."""
+    critical: int = 0
+    warnings: int = 0
+    info: int = 0
+    critical_breakdown: Dict[str, int] = Field(default_factory=dict)
+    warning_breakdown: Dict[str, int] = Field(default_factory=dict)
+    info_breakdown: Dict[str, int] = Field(default_factory=dict)
+    impact: str = ""
+
+
+class UserViewReportResponse(BaseModel):
+    """Human-friendly report response used by the User View tab."""
+    job_id: str
+    status: Literal["ready", "error"] = "ready"
+    markdown: Optional[str] = None
+    summary: UserViewSummary = Field(default_factory=UserViewSummary)
+    sections: List[UserViewSection] = Field(default_factory=list)
+    error: Optional[str] = None
+    provider: Optional[str] = None
+
+
 class ComparisonResponse(BaseModel):
     """Response model for comparison API."""
     job_id: str

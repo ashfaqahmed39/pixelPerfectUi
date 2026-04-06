@@ -2,7 +2,7 @@
 
 import json
 import logging
-from typing import Dict, Optional, Any
+from typing import Dict, Optional, Any, Mapping
 from datetime import datetime, timedelta
 
 from ..models.schemas import DiffReport, ProgressUpdate
@@ -29,12 +29,52 @@ class JobStorage:
     def _get_db(self):
         """Get a database session."""
         return SessionLocal()
+
+    @staticmethod
+    def _normalize_progress_payload(job_id: str, raw_data: Mapping[str, Any]) -> Dict[str, Any]:
+        """Normalize progress payloads from legacy/new formats into ProgressUpdate schema."""
+        progress_value = raw_data.get("progress", raw_data.get("percent", 0))
+        try:
+            progress_int = int(progress_value)
+        except (TypeError, ValueError):
+            progress_int = 0
+        progress_int = max(0, min(100, progress_int))
+
+        status = raw_data.get("status")
+        if status == "running":
+            status = "processing"
+        if not status:
+            if progress_int >= 100:
+                status = "completed"
+            elif progress_int <= 0:
+                status = "queued"
+            else:
+                status = "processing"
+
+        message = raw_data.get("message")
+        if not message:
+            default_messages = {
+                "completed": "Completed",
+                "failed": "Failed",
+                "queued": "Queued",
+                "processing": "Processing...",
+            }
+            message = default_messages.get(status, "Processing...")
+
+        normalized = {
+            "job_id": raw_data.get("job_id") or job_id,
+            "status": status,
+            "progress": progress_int,
+            "message": message,
+            "current_step": raw_data.get("current_step") or raw_data.get("step"),
+        }
+        return normalized
     
     # ============ Progress Storage ============
     
     def set_progress(self, job_id: str, progress: ProgressUpdate):
         """Store job progress."""
-        data = progress.model_dump(mode='json')
+        data = self._normalize_progress_payload(job_id, progress.model_dump(mode='json'))
         
         # Always update in-memory cache for fast access
         self._in_memory_progress[job_id] = data
@@ -51,11 +91,11 @@ class JobStorage:
                     )
                     db.add(job)
                 
-                job.progress_percent = data.get('percent', 0)
-                job.progress_step = data.get('step')
+                job.progress_percent = data.get('progress', 0)
+                job.progress_step = data.get('current_step')
                 job.progress_message = data.get('message')
-                job.progress_details = data.get('details')
-                job.status = "running" if data.get('percent', 0) < 100 else "completed"
+                job.progress_details = None
+                job.status = data.get("status", "processing")
                 job.updated_at = datetime.now()
                 
                 db.commit()
@@ -77,11 +117,11 @@ class JobStorage:
                     job = db.query(Job).filter(Job.id == job_id).first()
                     if job:
                         data = {
-                            "percent": job.progress_percent or 0,
-                            "step": job.progress_step,
+                            "job_id": job.id,
+                            "progress": job.progress_percent or 0,
+                            "current_step": job.progress_step,
                             "message": job.progress_message,
-                            "details": job.progress_details,
-                            "status": job.status
+                            "status": job.status,
                         }
                         # Cache it
                         self._in_memory_progress[job_id] = data
@@ -91,21 +131,35 @@ class JobStorage:
                 logger.error(f"Database error getting progress: {e}")
         
         if data:
-            return ProgressUpdate(**data)
+            normalized = self._normalize_progress_payload(job_id, data)
+            self._in_memory_progress[job_id] = normalized
+            return ProgressUpdate(**normalized)
         return None
     
     def update_progress(self, job_id: str, **kwargs):
         """Update specific fields of job progress."""
         progress = self.get_progress(job_id)
+        payload: Dict[str, Any]
         if progress:
-            for key, value in kwargs.items():
-                if hasattr(progress, key):
-                    setattr(progress, key, value)
-            self.set_progress(job_id, progress)
+            payload = progress.model_dump(mode='json')
         else:
-            # Create new progress
-            new_progress = ProgressUpdate(**kwargs)
-            self.set_progress(job_id, new_progress)
+            payload = {
+                "job_id": job_id,
+                "status": "processing",
+                "progress": 0,
+                "message": "Processing...",
+            }
+
+        for key, value in kwargs.items():
+            if key == "percent":
+                payload["progress"] = value
+            elif key == "step":
+                payload["current_step"] = value
+            else:
+                payload[key] = value
+
+        normalized = self._normalize_progress_payload(job_id, payload)
+        self.set_progress(job_id, ProgressUpdate(**normalized))
     
     # ============ Result Storage ============
     

@@ -12,6 +12,8 @@ import ForgotPasswordPage from './components/ForgotPasswordPage'
 import ResetPasswordPage from './components/ResetPasswordPage'
 
 type AuthView = 'login' | 'forgot-password' | 'reset-password'
+const HOME_PATH = '/home'
+const LOGIN_PATH = '/login'
 
 export interface ComparisonResult {
   jobId: string
@@ -28,6 +30,7 @@ export interface CachedFormData {
   comparisonMode: string
   screenshotMode?: 'fullpage' | 'component'
   componentSelector?: string
+  loginScript?: string
 }
 
 function MainApp() {
@@ -53,7 +56,7 @@ function MainApp() {
       setResetToken(token)
       setAuthView('reset-password')
       // Clean up URL
-      navigate('/', { replace: true })
+      navigate(LOGIN_PATH, { replace: true })
     }
   }, [navigate])
 
@@ -68,7 +71,11 @@ function MainApp() {
     const scope = params.get('scope')
     
     // Check if this is a Google OAuth callback
-    if (code && state && scope && window.location.pathname === '/') {
+    if (code && state && scope && (
+      window.location.pathname === '/' ||
+      window.location.pathname === HOME_PATH ||
+      window.location.pathname === LOGIN_PATH
+    )) {
       // Prevent double execution
       const oauthProcessed = sessionStorage.getItem('oauth_processing')
       if (oauthProcessed === code) {
@@ -101,7 +108,7 @@ function MainApp() {
           sessionStorage.removeItem('oauth_processing')
           
           // Clean up URL
-          navigate('/', { replace: true })
+          navigate(HOME_PATH, { replace: true })
           
           // Wait a bit to ensure localStorage is written, then reload
           setTimeout(() => {
@@ -112,7 +119,7 @@ function MainApp() {
           console.error('Google OAuth error:', error)
           sessionStorage.removeItem('oauth_processing')
           alert('Failed to sign in with Google. Please try again.')
-          navigate('/', { replace: true })
+          navigate(HOME_PATH, { replace: true })
           setIsProcessingOAuth(false)
         }
       }
@@ -128,8 +135,12 @@ function MainApp() {
       // User changed - clear form and report
       setCachedFormData(null)
       setShowHistory(false)
-      if (location.pathname !== '/') {
-        navigate('/', { replace: true })
+      if (currentUserId) {
+        if (location.pathname !== HOME_PATH) {
+          navigate(HOME_PATH, { replace: true })
+        }
+      } else if (location.pathname !== LOGIN_PATH) {
+        navigate(LOGIN_PATH, { replace: true })
       }
     }
     prevUserIdRef.current = currentUserId
@@ -141,7 +152,7 @@ function MainApp() {
   }
 
   const handleBack = () => {
-    navigate('/')
+    navigate(HOME_PATH)
   }
 
   const handleSelectFromHistory = (jobId: string) => {
@@ -163,6 +174,10 @@ function MainApp() {
 
   // Show auth page if not authenticated
   if (!isAuthenticated) {
+    if (location.pathname !== LOGIN_PATH) {
+      return <Navigate to={LOGIN_PATH} replace />
+    }
+
     if (authView === 'forgot-password') {
       return (
         <ForgotPasswordPage 
@@ -196,8 +211,10 @@ function MainApp() {
       
       <main className="container mx-auto px-4 py-8 max-w-7xl">
         <Routes>
+          <Route path="/" element={<Navigate to={HOME_PATH} replace />} />
+          <Route path={LOGIN_PATH} element={<Navigate to={HOME_PATH} replace />} />
           <Route
-            path="/"
+            path={HOME_PATH}
             element={
               <ComparisonForm
                 onComparisonStart={handleComparisonStart}
@@ -206,13 +223,16 @@ function MainApp() {
               />
             }
           />
-          <Route path="/result/:jobId" element={<ReportRoute onBack={handleBack} />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route
+            path="/result/:jobId"
+            element={<ReportRoute onBack={handleBack} cachedFormData={cachedFormData} />}
+          />
+          <Route path="*" element={<Navigate to={HOME_PATH} replace />} />
         </Routes>
       </main>
 
       {/* History Modal */}
-      {showHistory && location.pathname === '/' && (
+      {showHistory && location.pathname === HOME_PATH && (
         <HistoryView
           onSelectJob={handleSelectFromHistory}
           onClose={() => setShowHistory(false)}
@@ -222,16 +242,29 @@ function MainApp() {
   )
 }
 
-function ReportRoute({ onBack }: { onBack: () => void }) {
+function ReportRoute({
+  onBack,
+  cachedFormData
+}: {
+  onBack: () => void
+  cachedFormData: CachedFormData | null
+}) {
   const { jobId } = useParams<{ jobId: string }>()
   const location = useLocation()
   const routeState = (location.state as { fromHistory?: boolean } | null) || null
 
   if (!jobId) {
-    return <Navigate to="/" replace />
+    return <Navigate to={HOME_PATH} replace />
   }
 
-  return <ReportDisplay jobId={jobId} onBack={onBack} fromHistory={Boolean(routeState?.fromHistory)} />
+  return (
+    <ReportDisplay
+      jobId={jobId}
+      onBack={onBack}
+      fromHistory={Boolean(routeState?.fromHistory)}
+      retryFormData={cachedFormData}
+    />
+  )
 }
 
 function App() {

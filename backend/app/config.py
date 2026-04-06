@@ -8,7 +8,7 @@ class Settings(BaseSettings):
     """Application configuration settings."""
     
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(".env", "../.env", "/app/.env", "/app/backend/.env"),
         case_sensitive=True,
         extra="ignore"  # Ignore extra fields like OAuth config (handled by figma_oauth.py)
     )
@@ -76,6 +76,17 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_ID: Optional[str] = None
     GOOGLE_CLIENT_SECRET: Optional[str] = None
     GOOGLE_REDIRECT_URI: str = "http://localhost:8000/api/v1/auth/google/callback"
+
+    # AI report formatting
+    REPORT_FORMATTER_PROVIDER: str = "gemini"
+    GEMINI_MODEL: str = "gemini-1.5-flash"
+    GEMINI_MODELS: Optional[str] = None
+    GEMINI_API_VERSIONS: Optional[str] = None
+    GEMINI_TIMEOUT_SECONDS: int = 20
+    GEMINI_API_KEY_1: Optional[str] = None
+    GEMINI_API_KEY_2: Optional[str] = None
+    GEMINI_API_KEY_3: Optional[str] = None
+    GEMINI_API_KEYS: Optional[str] = None
 
 
 @lru_cache()

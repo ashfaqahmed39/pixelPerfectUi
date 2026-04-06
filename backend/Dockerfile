@@ -3,6 +3,8 @@ FROM python:3.11-slim-bookworm
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+# Increase Playwright CDN timeout for slow/unreliable networks during build
+ENV PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=300000
 
 # Set working directory
 WORKDIR /app
@@ -73,7 +75,21 @@ RUN pip install --no-cache-dir --timeout=1000 --retries=5 \
 RUN pip install --no-cache-dir --timeout=1000 --retries=5 -r requirements.txt
 
 # Install Playwright browsers (skip install-deps as we installed manually)
-RUN playwright install chromium
+# Retry to handle transient CDN/DNS failures. Do not fail image build if all retries fail;
+# the app startup path also attempts browser installation with check=False.
+RUN set -eux; \
+    success=0; \
+    for attempt in 1 2 3 4 5; do \
+      echo "Playwright chromium install attempt ${attempt}/5"; \
+      if playwright install chromium; then \
+        success=1; \
+        break; \
+      fi; \
+      sleep $((attempt * 15)); \
+    done; \
+    if [ "$success" -ne 1 ]; then \
+      echo "WARNING: Playwright Chromium download failed during image build. Continuing."; \
+    fi
 
 # Copy application code
 COPY . .
