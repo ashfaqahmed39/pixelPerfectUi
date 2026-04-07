@@ -25,7 +25,7 @@ export default function Header() {
           <div className="flex items-center justify-between">
             <button
               type="button"
-              onClick={() => navigate('/home')}
+              onClick={() => navigate('/')}
               className="flex items-center gap-3 text-left cursor-pointer"
             >
               <div className="p-2 bg-primary-100 rounded-lg">
