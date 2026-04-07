@@ -45,14 +45,6 @@ const getStoredLoginScript = (): string => {
   }
 }
 
-const getStoredLoginEnabled = (): boolean => {
-  try {
-    return localStorage.getItem(LAST_LOGIN_ENABLED_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-
 const getStoredComponentSelector = (): string => {
   try {
     return localStorage.getItem(LAST_COMPONENT_SELECTOR_KEY) || ''
@@ -79,7 +71,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   const [forceRefresh, setForceRefresh] = useState(false)
   const [hasOAuthToken, setHasOAuthToken] = useState(false)
   const [useOAuth, setUseOAuth] = useState(true)
-  const [enableLogin, setEnableLogin] = useState(getStoredLoginEnabled())
+  const [enableLogin, setEnableLogin] = useState(false)
   const [loginScript, setLoginScript] = useState(getStoredLoginScript())
   const [screenshotMode, setScreenshotMode] = useState<'fullpage' | 'component'>(cachedData?.screenshotMode || 'fullpage')
   const [componentSelector, setComponentSelector] = useState(cachedData?.componentSelector || getStoredComponentSelector())
@@ -244,7 +236,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
       const fallbackScript = getStoredLoginScript().trim()
       const finalScript = restoredLoginScript || fallbackScript
       setLoginScript(finalScript)
-      setEnableLogin(Boolean(finalScript) || getStoredLoginEnabled())
+      setEnableLogin(false)
     }
   }, [cachedData])
 
