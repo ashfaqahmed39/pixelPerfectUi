@@ -448,11 +448,29 @@ export default function ReportDisplay({
     }
   }, [jobId, report, userViewLoading])
 
+  const hasDeveloperViewContent = (report?.differences?.length ?? 0) > 0
+  const hasUserViewContent = Boolean(report?.summary)
+  const availableReportViews: Array<'developer' | 'user'> = []
+  if (hasDeveloperViewContent) availableReportViews.push('developer')
+  if (hasUserViewContent) availableReportViews.push('user')
+
+  const effectiveReportView =
+    availableReportViews.includes(activeReportView)
+      ? activeReportView
+      : availableReportViews[0] ?? 'developer'
+  const shouldShowReportViewTabs = availableReportViews.length > 1
+
   useEffect(() => {
-    if (activeReportView === 'user' && report?.status === 'completed') {
+    if (effectiveReportView === 'user' && report?.status === 'completed') {
       loadUserViewReport(false)
     }
-  }, [activeReportView, report?.status, loadUserViewReport])
+  }, [effectiveReportView, report?.status, loadUserViewReport])
+
+  useEffect(() => {
+    if (effectiveReportView !== activeReportView) {
+      setActiveReportView(effectiveReportView)
+    }
+  }, [activeReportView, effectiveReportView])
 
   const downloadReport = () => {
     if (report?.report_html_url) {
@@ -830,8 +848,15 @@ export default function ReportDisplay({
   }
 
   const { summary } = report
-  const matchScore = Math.max(0, Math.min(100, summary.match_score))
-  const roundedMatchScore = Math.round(matchScore)
+  const rawMatchScore = Number.isFinite(summary.match_score) ? summary.match_score : 0
+  const matchScore = Math.max(0, Math.min(100, rawMatchScore))
+  const displayMatchScore = String(rawMatchScore)
+  const scoreTextClass =
+    displayMatchScore.length >= 6
+      ? 'text-lg'
+      : displayMatchScore.length >= 5
+        ? 'text-xl'
+        : 'text-2xl'
   const scoreStrokeColor = matchScore >= 80 ? '#10b981' : matchScore >= 60 ? '#f59e0b' : '#ef4444'
   const scoreLabelColor = matchScore >= 80 ? 'text-green-600' : matchScore >= 60 ? 'text-amber-600' : 'text-red-600'
   const scoreLabel = matchScore >= 80 ? 'Excellent Match' : matchScore >= 60 ? 'Good Match' : 'Needs Attention'
@@ -904,7 +929,7 @@ export default function ReportDisplay({
                 <div className="flex items-center gap-4">
                   <div className="relative flex items-center justify-center">
                     {/* Circular Progress */}
-                    <svg className="w-32 h-24 -rotate-90" viewBox="0 0 100 100">
+                    <svg className="w-24 h-24 -rotate-90" viewBox="0 0 100 100">
                       {/* Background circle */}
                       <circle
                         cx="50"
@@ -929,7 +954,10 @@ export default function ReportDisplay({
                     </svg>
                     {/* Score Text */}
                     <div className="absolute inset-0 flex flex-col items-center justify-center">
-                      <span className="text-2xl font-semibold text-gray-900">{roundedMatchScore}%</span>
+                      <span className={`${scoreTextClass} font-semibold text-gray-900 leading-none whitespace-nowrap`}>
+                        {displayMatchScore}
+                        <span className="text-sm ml-0.5">%</span>
+                      </span>
                     </div>
                   </div>
                   <div>
@@ -1316,45 +1344,49 @@ export default function ReportDisplay({
             </div>
           )}
 
-          <section className="mb-4">
-            <div className="inline-flex items-center bg-gray-100 rounded-lg p-1">
-              <button
-                onClick={() => setActiveReportView('developer')}
-                className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
-                  activeReportView === 'developer'
-                    ? 'bg-white text-gray-900 shadow-sm'
-                    : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                Developer View
-              </button>
-              <button
-                onClick={() => setActiveReportView('user')}
-                className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
-                  activeReportView === 'user'
-                    ? 'bg-white text-gray-900 shadow-sm'
-                    : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                User View
-              </button>
-            </div>
-          </section>
+          {shouldShowReportViewTabs && (
+            <section className="mb-4">
+              <div className="inline-flex items-center bg-gray-100 rounded-lg p-1">
+                {hasDeveloperViewContent && (
+                  <button
+                    onClick={() => setActiveReportView('developer')}
+                    className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
+                      effectiveReportView === 'developer'
+                        ? 'bg-white text-gray-900 shadow-sm'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    Developer View
+                  </button>
+                )}
+                {hasUserViewContent && (
+                  <button
+                    onClick={() => setActiveReportView('user')}
+                    className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
+                      effectiveReportView === 'user'
+                        ? 'bg-white text-gray-900 shadow-sm'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    User View
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
 
-          {activeReportView === 'developer' ? (
+          {effectiveReportView === 'developer' && hasDeveloperViewContent ? (
             <>
               {/* Differences List */}
-              {report.differences && report.differences.length > 0 && (
-                <div ref={differencesSectionRef} id="detected-differences">
-                  <DiffViewer
-                    differences={report.differences}
-                    activeFilter={diffFilter}
-                    onFilterChange={setDiffFilter}
-                  />
-                </div>
-              )}
+              <div ref={differencesSectionRef} id="detected-differences">
+                <DiffViewer
+                  differences={report.differences}
+                  activeFilter={diffFilter}
+                  onFilterChange={setDiffFilter}
+                />
+              </div>
             </>
-          ) : (
+          ) : hasUserViewContent ? (
             <UserViewReport
               rawReport={report}
               userViewReport={userViewReport}
@@ -1366,7 +1398,7 @@ export default function ReportDisplay({
               differencesSectionRef={userDifferencesSectionRef}
               showDownloadButton={false}
             />
-          )}
+          ) : null}
         </>
       
     </div>
