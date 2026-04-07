@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { ArrowLeft, Download, AlertCircle, AlertTriangle, Info, Loader2, FileText, ImageOff, Layers, Sparkles, SplitSquareHorizontal , TrendingUp} from 'lucide-react'
+import { ArrowLeft, Download, AlertCircle, AlertTriangle, Info, Loader2, ImageOff, Layers, Sparkles, SplitSquareHorizontal, TrendingUp, ChevronDown } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import axios from 'axios'
 import { toast } from 'react-toastify'
@@ -32,6 +32,15 @@ interface SelectorSuggestionPayload {
   selector: string
   autoRetry?: boolean
 }
+
+const stringifyCsvValue = (value: unknown): string => {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'string') return value
+  if (typeof value === 'object') return JSON.stringify(value)
+  return String(value)
+}
+
+const escapeCsvCell = (value: string): string => `"${value.replace(/"/g, '""')}"`
 
 const stripComparisonFailedPrefix = (message: string): string =>
   (message || '').replace(/^Comparison Failed:\s*/i, '').trim()
@@ -129,12 +138,27 @@ export default function ReportDisplay({
   const [userViewReport, setUserViewReport] = useState<UserViewReportResponse | null>(null)
   const [userViewLoading, setUserViewLoading] = useState(false)
   const [userViewError, setUserViewError] = useState<string | null>(null)
+  const [isDownloadMenuOpen, setIsDownloadMenuOpen] = useState(false)
   const differencesSectionRef = useRef<HTMLDivElement>(null)
   const userDifferencesSectionRef = useRef<HTMLDivElement>(null)
+  const downloadMenuRef = useRef<HTMLDivElement>(null)
   const userViewRequestStateRef = useRef<{ jobId: string; hasAttempted: boolean }>({
     jobId,
     hasAttempted: false
   })
+
+  useEffect(() => {
+    const handleDocumentClick = (event: MouseEvent) => {
+      if (!downloadMenuRef.current) return
+      if (downloadMenuRef.current.contains(event.target as Node)) return
+      setIsDownloadMenuOpen(false)
+    }
+
+    document.addEventListener('mousedown', handleDocumentClick)
+    return () => {
+      document.removeEventListener('mousedown', handleDocumentClick)
+    }
+  }, [])
 
   const scrollToDifferencesWithFilter = (filter: 'all' | 'critical' | 'warning') => {
     if (activeReportView === 'user') {
@@ -433,7 +457,42 @@ export default function ReportDisplay({
   const downloadReport = () => {
     if (report?.report_html_url) {
       window.open(report.report_html_url, '_blank')
+      return
     }
+
+    toast.info('HTML report is not available for this comparison.')
+  }
+
+  const downloadCSV = () => {
+    if (!report?.differences?.length) {
+      toast.info('No differences available to export.')
+      return
+    }
+
+    const header = ['SL', 'Severity', 'Type', 'Description', 'Selector', 'Figma Value', 'Website Value']
+    const rows = report.differences.map((diff, index) => [
+      String(index + 1),
+      diff.severity || '',
+      diff.type || '',
+      diff.description || '',
+      diff.element_selector || '',
+      stringifyCsvValue(diff.figma_value),
+      stringifyCsvValue(diff.website_value)
+    ])
+    const csvContent = [header, ...rows]
+      .map((row) => row.map((cell) => escapeCsvCell(cell)).join(','))
+      .join('\n')
+
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.setAttribute('download', `comparison-report-${report.job_id}.csv`)
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+    toast.success('CSV downloaded successfully!')
   }
 
   const downloadPDF = async () => {
@@ -789,15 +848,50 @@ export default function ReportDisplay({
           New Comparison
         </button>
 
-        <div className="flex gap-2">
-          <button onClick={downloadPDF} className="btn-primary flex items-center gap-2">
-            <FileText className="w-4 h-4" />
-            Download PDF
-          </button>
-          <button onClick={downloadReport} className="btn-secondary flex items-center gap-2">
+        <div className="relative" ref={downloadMenuRef}>
+          <button
+            type="button"
+            onClick={() => setIsDownloadMenuOpen((prev) => !prev)}
+            className="btn-primary !px-[18px] flex items-center gap-1"
+          >
             <Download className="w-4 h-4" />
-            HTML Report
+            Download Report
+            <ChevronDown className={`w-4 h-4 transition-transform ${isDownloadMenuOpen ? 'rotate-180' : ''}`} />
           </button>
+          {isDownloadMenuOpen && (
+            <div className="absolute right-0 mt-2 w-48 rounded-lg border border-gray-200 bg-white shadow-lg z-20 p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsDownloadMenuOpen(false)
+                  downloadCSV()
+                }}
+                className="w-full text-left px-3 py-2 rounded-md text-sm text-gray-700 hover:bg-gray-100"
+              >
+                Download CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsDownloadMenuOpen(false)
+                  void downloadPDF()
+                }}
+                className="w-full text-left px-3 py-2 rounded-md text-sm text-gray-700 hover:bg-gray-100"
+              >
+                Download PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsDownloadMenuOpen(false)
+                  downloadReport()
+                }}
+                className="w-full text-left px-3 py-2 rounded-md text-sm text-gray-700 hover:bg-gray-100"
+              >
+                Download HTML
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1270,6 +1364,7 @@ export default function ReportDisplay({
               activeFilter={userDiffFilter}
               onFilterChange={setUserDiffFilter}
               differencesSectionRef={userDifferencesSectionRef}
+              showDownloadButton={false}
             />
           )}
         </>

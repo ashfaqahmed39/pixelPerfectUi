@@ -15,9 +15,10 @@ interface UserViewReportProps {
   loading: boolean
   error: string | null
   onRetry: () => void
+  showDownloadButton?: boolean
   activeFilter?: Filter
   onFilterChange?: (filter: Filter) => void
-  differencesSectionRef?: RefObject<HTMLDivElement | null>
+  differencesSectionRef?: RefObject<HTMLDivElement>
 }
 
 type Filter = 'all' | 'critical' | 'warning'
@@ -132,6 +133,7 @@ export default function UserViewReport({
   loading,
   error,
   onRetry,
+  showDownloadButton = true,
   activeFilter,
   onFilterChange,
   differencesSectionRef
@@ -221,13 +223,15 @@ export default function UserViewReport({
             <p className="text-sm text-gray-900">{summary.impact}</p>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              onClick={handleDownloadCsv}
-              className="btn-secondary !px-3 !py-2 flex items-center gap-2 text-sm"
-            >
-              <Download className="w-4 h-4" />
-              Download CSV
-            </button>
+            {showDownloadButton && (
+              <button
+                onClick={handleDownloadCsv}
+                className="btn-secondary !px-3 !py-2 flex items-center gap-2 text-sm"
+              >
+                <Download className="w-4 h-4" />
+                Download CSV
+              </button>
+            )}
             {userViewReport?.provider && (
               <span className="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded">
                 {userViewReport.provider}
@@ -283,7 +287,7 @@ export default function UserViewReport({
         </section>
       )}
 
-      <section className="card" ref={differencesSectionRef}>
+      <div className="card" ref={differencesSectionRef}>
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-xl font-bold text-gray-900">Detected Differences ({rawReport.summary.total_differences})</h3>
           <div className="flex gap-2">
@@ -399,7 +403,7 @@ export default function UserViewReport({
             </div>
           )}
         </div>
-      </section>
+      </div>
     </div>
   )
 }
