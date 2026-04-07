@@ -10,6 +10,7 @@ import HistoryView from './components/HistoryView'
 import AuthPage from './components/AuthPage'
 import ForgotPasswordPage from './components/ForgotPasswordPage'
 import ResetPasswordPage from './components/ResetPasswordPage'
+import PortfolioLandingPage from './components/PortfolioLandingPage'
 
 type AuthView = 'login' | 'forgot-password' | 'reset-password'
 const HOME_PATH = '/home'
@@ -139,7 +140,7 @@ function MainApp() {
         if (location.pathname !== HOME_PATH) {
           navigate(HOME_PATH, { replace: true })
         }
-      } else if (location.pathname !== LOGIN_PATH) {
+      } else if (location.pathname !== LOGIN_PATH && location.pathname !== '/') {
         navigate(LOGIN_PATH, { replace: true })
       }
     }
@@ -174,6 +175,10 @@ function MainApp() {
 
   // Show auth page if not authenticated
   if (!isAuthenticated) {
+    if (location.pathname === '/') {
+      return <PortfolioLandingPage />
+    }
+
     if (location.pathname !== LOGIN_PATH) {
       return <Navigate to={LOGIN_PATH} replace />
     }
@@ -204,6 +209,10 @@ function MainApp() {
     )
   }
 
+  if (location.pathname === '/') {
+    return <PortfolioLandingPage />
+  }
+
   // Show main app if authenticated
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100">
@@ -211,7 +220,7 @@ function MainApp() {
       
       <main className="container mx-auto px-4 py-8 max-w-7xl">
         <Routes>
-          <Route path="/" element={<Navigate to={HOME_PATH} replace />} />
+          <Route path="/" element={<PortfolioLandingPage />} />
           <Route path={LOGIN_PATH} element={<Navigate to={HOME_PATH} replace />} />
           <Route
             path={HOME_PATH}
