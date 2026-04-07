@@ -797,9 +797,9 @@ class WebsiteAnalyzer:
         # Convert localhost URLs for Docker container access
         url, extra_headers = convert_localhost_url(url)
         
-        # Use higher DPR for component captures so text/images stay sharp
+        # Use higher DPR for full-page/component captures so text/images stay sharp
         # when compared against Figma exports (typically scale=2).
-        capture_dpr = 2 if screenshot_mode == "component" else 1
+        capture_dpr = 2 if (screenshot_mode == "component" or full_page) else 1
         page = await self.browser.new_page(
             viewport=viewport or {"width": 1440, "height": 1024},
             device_scale_factor=capture_dpr
@@ -978,7 +978,7 @@ class WebsiteAnalyzer:
                 return output_path
 
             # Default full-page screenshot mode
-            await page.screenshot(path=output_path, full_page=full_page)
+            await page.screenshot(path=output_path, full_page=full_page, scale="device")
             
             logger.info(f"Screenshot saved: {output_path}")
             return output_path
