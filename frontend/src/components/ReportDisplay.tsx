@@ -117,7 +117,7 @@ export default function ReportDisplay({
   const [containerWidth, setContainerWidth] = useState<number>(0)
   const [overlayOpacity, setOverlayOpacity] = useState(50)
   const [diffLoading, setDiffLoading] = useState(false)
-  const [diffThreshold, setDiffThreshold] = useState(1)
+  const [diffThreshold, setDiffThreshold] = useState(40)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [figmaImageError, setFigmaImageError] = useState(false)
   const [websiteImageError, setWebsiteImageError] = useState(false)
@@ -1147,7 +1147,7 @@ export default function ReportDisplay({
                   <span className="text-xs text-gray-500 font-medium whitespace-nowrap">Low</span>
                   <input
                     type="range"
-                    min=".1"
+                    min="1"
                     max="50"
                     value={diffThreshold}
                     onChange={(e) => setDiffThreshold(Number(e.target.value))}
