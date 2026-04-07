@@ -1,19 +1,6 @@
 import { useState } from 'react'
 import { AlertCircle, AlertTriangle, Info, ChevronDown, ChevronUp } from 'lucide-react'
-
-interface Difference {
-  id: string
-  type: string
-  severity: string
-  element_selector?: string
-  element_name?: string
-  figma_value: any
-  website_value: any
-  delta?: string
-  description: string
-  screenshot_url?: string
-  coordinates?: { x: number; y: number }
-}
+import type { Difference } from '../types/report'
 
 interface DiffViewerProps {
   differences: Difference[]

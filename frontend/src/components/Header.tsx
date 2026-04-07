@@ -1,10 +1,12 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Layers, LogOut, LogIn, Settings } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import AuthModal from './AuthModal'
 import ProfilePage from './ProfilePage'
 
 export default function Header() {
+  const navigate = useNavigate()
   const { user, isAuthenticated, logout, isLoading } = useAuth()
   const [showAuthModal, setShowAuthModal] = useState(false)
   const [showProfile, setShowProfile] = useState(false)
@@ -21,7 +23,11 @@ export default function Header() {
       <header className="bg-white border-b border-gray-200 shadow-sm">
         <div className="container mx-auto px-4 py-6 max-w-7xl">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="flex items-center gap-3 text-left cursor-pointer"
+            >
               <div className="p-2 bg-primary-100 rounded-lg">
                 <Layers className="w-8 h-8 text-primary-600" />
               </div>
@@ -33,7 +39,7 @@ export default function Header() {
                   Detect visual inconsistencies between design and implementation
                 </p>
               </div>
-            </div>
+            </button>
 
             {/* Auth Section */}
             <div className="flex items-center gap-3">

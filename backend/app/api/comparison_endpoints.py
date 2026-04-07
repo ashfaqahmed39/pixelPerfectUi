@@ -14,6 +14,7 @@ from app.models.schemas import (
     ProgressUpdate,
     ResponsiveComparisonRequest,
     ResponsiveReport,
+    UserViewReportResponse,
     HealthCheckResponse,
     JobListResponse,
     JobListItem,
@@ -22,6 +23,7 @@ from app.models.schemas import (
 from app.models.user import UserResponse
 from app.services.auth import get_current_user
 from app.services.job_storage import job_storage
+from app.services.user_view_report_service import user_view_report_service
 from app.config import get_settings
 from app.tasks.comparison_tasks import process_comparison_job, process_responsive_comparison
 import shutil
@@ -139,6 +141,17 @@ async def get_report(job_id: str) -> DiffReport:
             logger.error(f"Failed to load report from file: {e}")
     
     raise HTTPException(status_code=404, detail="Job not found")
+
+
+@router.get("/report/{job_id}/user-view", response_model=UserViewReportResponse)
+async def get_user_view_report(job_id: str) -> UserViewReportResponse:
+    """Get a human-friendly report for the User View tab."""
+    report = await get_report(job_id)
+
+    if report.status != "completed":
+        raise HTTPException(status_code=400, detail="Report not yet completed")
+
+    return await user_view_report_service.generate_user_view_report(job_id, report)
 
 
 @router.get("/progress/{job_id}", response_model=ProgressUpdate)

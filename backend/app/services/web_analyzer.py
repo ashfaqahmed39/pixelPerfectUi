@@ -182,16 +182,24 @@ class WebsiteAnalyzer:
         Parse flexible selector input from frontend and return ordered selector candidates.
 
         Supported examples:
-        - ID: section.knowledge-library
-        - Class: swiper-slide swiper-slide-active
-        - Div: div:has(div:has-text("Active Campaigns"))
-        - Multiple alternatives on separate lines (quoted or unquoted)
+        - ID: id: section.knowledge-library
+        - Class: class: swiper-slide swiper-slide-active
+        - Aria label: aria-label: Tab navigation
+        - Data slot: data-slot: card
+        - Div/text selectors: div: div:has(div:has-text("Active Campaigns"))
+        - Raw smart input (no prefix):
+          - Tab navigation
+          - grid grid-cols-3 gap-6
+          - card
         """
         raw = (raw_selector or "").replace("\r", "\n").strip()
         if not raw:
             return []
 
-        label_re = re.compile(r"^\s*(id|class|div)\s*:\s*(.*)$", re.IGNORECASE)
+        label_re = re.compile(
+            r"^\s*(id|class|div|aria|aria-label|aria_label|slot|data-slot|data_slot|text)\s*:\s*(.*)$",
+            re.IGNORECASE,
+        )
         groups: List[tuple[str, List[str]]] = []
         current_kind = "raw"
         current_values: List[str] = []
@@ -204,7 +212,16 @@ class WebsiteAnalyzer:
             if match:
                 if current_values:
                     groups.append((current_kind, current_values))
-                current_kind = match.group(1).lower()
+                mapped = match.group(1).lower().replace("_", "-")
+                if mapped == "aria":
+                    mapped = "aria-label"
+                elif mapped == "slot":
+                    mapped = "data-slot"
+                elif mapped == "data-slot":
+                    mapped = "data-slot"
+                elif mapped == "text":
+                    mapped = "text"
+                current_kind = mapped
                 tail = match.group(2).strip()
                 current_values = [tail] if tail else []
             else:
@@ -217,18 +234,121 @@ class WebsiteAnalyzer:
         def clean(value: str) -> str:
             return value.strip().strip(",").strip().strip("'").strip('"').strip()
 
+        def escape_attr(value: str) -> str:
+            return value.replace("\\", "\\\\").replace('"', '\\"')
+
+        def quote_for_has_text(value: str) -> str:
+            return value.replace("\\", "\\\\").replace('"', '\\"')
+
+        def looks_like_css_selector(value: str) -> bool:
+            return (
+                value.startswith((".", "#", "[", ":", ">", "+", "~", "*"))
+                or any(ch in value for ch in ["[", "]", "(", ")", ">", "+", "~", ",", "#", "."])
+            )
+
+        def tokenize_classes(value: str) -> List[str]:
+            return [tok.strip().lstrip(".") for tok in value.split() if tok.strip()]
+
+        def is_simple_class_token(token: str) -> bool:
+            return bool(re.fullmatch(r"[A-Za-z0-9_-]+", token))
+
+        def looks_like_class_list(value: str) -> bool:
+            tokens = tokenize_classes(value)
+            if not tokens:
+                return False
+            # Treat as class list when every token is "class-like" and there are no obvious selector operators.
+            has_selector_ops = any(op in value for op in [" > ", " + ", " ~ ", "="])
+            # Human labels like "Tab navigation" should not be forced into class matching.
+            has_uppercase = any(any(ch.isupper() for ch in token) for token in tokens)
+            return not has_selector_ops and all(
+                re.fullmatch(r"[^\s>+~=]+", token) for token in tokens
+            ) and not has_uppercase
+
         def add_id_variants(id_value: str, out: List[str]) -> None:
             if not id_value:
                 return
-            escaped_attr = id_value.replace("\\", "\\\\").replace('"', '\\"')
+            escaped_attr = escape_attr(id_value)
             out.append(f'[id="{escaped_attr}"]')
             css_escaped = re.sub(r"([^\w-])", r"\\\1", id_value)
             out.append(f"#{css_escaped}")
 
+        def add_class_variants(class_value: str, out: List[str]) -> None:
+            selector = class_value.strip()
+            if not selector:
+                return
+
+            tokens = tokenize_classes(selector)
+            if not tokens:
+                return
+
+            # Robust token matching for Tailwind-like classes and special chars.
+            attr_selector = "".join(f'[class~="{escape_attr(token)}"]' for token in tokens)
+            out.append(attr_selector)
+
+            # Simpler CSS class chain when tokens are safe.
+            if all(is_simple_class_token(token) for token in tokens):
+                out.append("".join(f".{token}" for token in tokens))
+
+            # Relaxed class matching for practical inputs where one token may differ
+            # between environments (e.g., p-4 vs py-4 px-5).
+            if len(tokens) >= 3:
+                # Drop one token at a time (limited to first 6 tokens to avoid explosion).
+                drop_span = min(len(tokens), 6)
+                for drop_idx in range(drop_span):
+                    reduced = [tok for idx, tok in enumerate(tokens) if idx != drop_idx]
+                    if len(reduced) < 2:
+                        continue
+                    out.append("".join(f'[class~="{escape_attr(token)}"]' for token in reduced))
+                    if all(is_simple_class_token(token) for token in reduced):
+                        out.append("".join(f".{token}" for token in reduced))
+
+                # Prefix subset helps match when users pass extra trailing utility classes.
+                prefix = tokens[:3]
+                out.append("".join(f'[class~="{escape_attr(token)}"]' for token in prefix))
+                if all(is_simple_class_token(token) for token in prefix):
+                    out.append("".join(f".{token}" for token in prefix))
+
+        def add_aria_label_variants(label_value: str, out: List[str]) -> None:
+            if not label_value:
+                return
+            escaped = escape_attr(label_value)
+            out.append(f'[aria-label="{escaped}"]')
+            out.append(f'[aria-label="{escaped}" i]')
+            out.append(f'[aria-label*="{escaped}" i]')
+            out.append(f'nav[aria-label*="{escaped}" i]')
+
+        def add_data_slot_variants(slot_value: str, out: List[str]) -> None:
+            if not slot_value:
+                return
+            escaped = escape_attr(slot_value)
+            out.append(f'[data-slot="{escaped}"]')
+            out.append(f'[data-slot="{escaped}" i]')
+            out.append(f'[data-slot*="{escaped}" i]')
+            slug = re.sub(r"\s+", "-", slot_value.strip().lower())
+            if slug and slug != slot_value:
+                escaped_slug = escape_attr(slug)
+                out.append(f'[data-slot="{escaped_slug}"]')
+                out.append(f'[data-slot*="{escaped_slug}" i]')
+
+        def add_text_variants(text_value: str, out: List[str]) -> None:
+            if not text_value:
+                return
+            escaped = quote_for_has_text(text_value)
+            out.append(f'nav:has-text("{escaped}")')
+            out.append(f'div:has-text("{escaped}")')
+            out.append(f'section:has-text("{escaped}")')
+
         candidates: List[str] = []
 
         for kind, values in groups:
-            for value in values:
+            # Raw multi-line inputs are often a single selector split by newline in textarea.
+            values_to_process = list(values)
+            if kind == "raw" and len(values) > 1:
+                merged = " ".join(v.strip() for v in values if v.strip())
+                if merged:
+                    values_to_process.insert(0, merged)
+
+            for value in values_to_process:
                 selector = clean(value)
                 if not selector:
                     continue
@@ -243,24 +363,42 @@ class WebsiteAnalyzer:
                     continue
 
                 if kind == "class":
-                    # "swiper-slide swiper-slide-active" -> ".swiper-slide.swiper-slide-active"
-                    if any(ch in selector for ch in [".", "#", ":", "[", ">", "+", "~", ","]):
+                    # Accept explicit CSS class selector or class token list.
+                    if looks_like_css_selector(selector):
                         candidates.append(selector)
-                    else:
-                        tokens = [tok.lstrip(".") for tok in selector.split() if tok.strip()]
-                        if tokens:
-                            candidates.append("".join(f".{tok}" for tok in tokens))
+                    add_class_variants(selector, candidates)
+                    continue
+
+                if kind == "aria-label":
+                    if looks_like_css_selector(selector):
+                        candidates.append(selector)
+                    add_aria_label_variants(selector, candidates)
+                    add_text_variants(selector, candidates)
+                    continue
+
+                if kind == "data-slot":
+                    if looks_like_css_selector(selector):
+                        candidates.append(selector)
+                    add_data_slot_variants(selector, candidates)
+                    # In many codebases slot names mirror utility class names.
+                    add_class_variants(selector, candidates)
+                    continue
+
+                if kind == "text":
+                    add_text_variants(selector, candidates)
+                    add_aria_label_variants(selector, candidates)
                     continue
 
                 if kind == "div":
                     candidates.append(selector)
                     # If only text is provided, convert to Playwright text selector.
                     if not any(ch in selector for ch in [".", "#", ":", "[", ">", "+", "~", ","]):
-                        candidates.append(f'div:has-text("{selector}")')
+                        candidates.append(f'div:has-text("{quote_for_has_text(selector)}")')
                     continue
 
                 # Raw mode
-                candidates.append(selector)
+                if looks_like_css_selector(selector):
+                    candidates.append(selector)
 
                 # Common frontend input case: raw "section.knowledge-library" is often
                 # intended as literal id value, not "tag.class". Try id-safe variants too.
@@ -274,13 +412,17 @@ class WebsiteAnalyzer:
                 if raw_looks_like_id_literal:
                     add_id_variants(selector_unescaped.lstrip("#"), candidates)
 
-                if (
-                    " " in selector
-                    and not any(ch in selector for ch in [".", "#", ":", "[", ">", "+", "~", ","])
-                ):
-                    tokens = [tok.lstrip(".") for tok in selector.split() if tok.strip()]
-                    if tokens:
-                        candidates.append("".join(f".{tok}" for tok in tokens))
+                # Smart raw handling:
+                # 1) class-like input (single or multiple classes)
+                # 2) human label input (aria-label/text)
+                if looks_like_class_list(selector):
+                    add_class_variants(selector, candidates)
+                    # Useful alias for inputs like "card"
+                    add_data_slot_variants(selector, candidates)
+                else:
+                    add_aria_label_variants(selector, candidates)
+                    add_data_slot_variants(selector, candidates)
+                    add_text_variants(selector, candidates)
 
         # De-duplicate while preserving order.
         seen = set()
@@ -291,6 +433,340 @@ class WebsiteAnalyzer:
                 unique_candidates.append(candidate)
 
         return unique_candidates
+
+    async def _derive_disambiguated_selector(
+        self,
+        page: Page,
+        element: Any,
+        fallback_selector: str,
+        fallback_index: int
+    ) -> str:
+        """
+        Build a more specific selector for one matched element so users can retry
+        component mode with an unambiguous value.
+        """
+        try:
+            selector = await element.evaluate(
+                """(node) => {
+                    const escapeCss = (value) => {
+                        if (window.CSS && typeof window.CSS.escape === 'function') {
+                            return window.CSS.escape(value);
+                        }
+                        return String(value).replace(/([ !"#$%&'()*+,./:;<=>?@[\\]^`{|}~])/g, '\\\\$1');
+                    };
+
+                    const cleanAttr = (value) => String(value).replace(/"/g, '\\"');
+
+                    const buildPath = (el) => {
+                        const path = [];
+                        let current = el;
+
+                        while (current && current.nodeType === 1 && path.length < 7) {
+                            let segment = current.tagName.toLowerCase();
+                            const id = current.getAttribute('id');
+                            const dataSlot = current.getAttribute('data-slot');
+                            const aria = current.getAttribute('aria-label');
+                            const classes = Array.from(current.classList || []).filter(Boolean);
+
+                            if (id) {
+                                segment += `#${escapeCss(id)}`;
+                            } else if (dataSlot) {
+                                segment += `[data-slot="${cleanAttr(dataSlot)}"]`;
+                            } else if (aria) {
+                                segment += `[aria-label="${cleanAttr(aria)}"]`;
+                            } else if (classes.length) {
+                                segment += classes
+                                    .slice(0, 12)
+                                    .map((name) => `.${escapeCss(name)}`)
+                                    .join('');
+                            }
+
+                            let nth = 1;
+                            let sibling = current;
+                            while ((sibling = sibling.previousElementSibling)) {
+                                if (sibling.tagName === current.tagName) nth += 1;
+                            }
+                            segment += `:nth-of-type(${nth})`;
+                            path.unshift(segment);
+
+                            const candidate = path.join(' > ');
+                            try {
+                                if (document.querySelectorAll(candidate).length === 1) {
+                                    return candidate;
+                                }
+                            } catch (e) {
+                                // Keep climbing if intermediate candidate is invalid.
+                            }
+                            current = current.parentElement;
+                        }
+
+                        return path.join(' > ');
+                    };
+
+                    if (!(node instanceof Element)) return '';
+                    return buildPath(node) || '';
+                }"""
+            )
+            if selector and isinstance(selector, str):
+                trimmed = selector.strip()
+                if trimmed:
+                    return trimmed
+        except Exception:
+            pass
+
+        return f"{fallback_selector} >> nth={fallback_index}"
+
+    async def _find_fuzzy_component_options(self, page: Page, raw_input: str) -> List[str]:
+        """
+        Fuzzy-match component candidates for human-readable selector input.
+        Useful when users pass plain labels such as "Tab navigation".
+        """
+        normalized = (raw_input or "").strip()
+        if not normalized:
+            return []
+
+        token_matches = re.findall(r"[A-Za-z0-9_-]+", normalized.lower())
+        tokens = [tok for tok in token_matches if tok]
+        if not tokens:
+            return []
+
+        try:
+            selectors = await page.evaluate(
+                """(inputTokens) => {
+                    const tokens = Array.isArray(inputTokens) ? inputTokens : [];
+                    if (!tokens.length) return [];
+
+                    const normalize = (value) =>
+                        String(value || '')
+                            .toLowerCase()
+                            .replace(/[^a-z0-9_-]+/g, ' ')
+                            .trim();
+
+                    const isVisible = (el) => {
+                        if (!(el instanceof Element)) return false;
+                        const style = window.getComputedStyle(el);
+                        if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+                            return false;
+                        }
+                        const rect = el.getBoundingClientRect();
+                        return rect.width > 0 && rect.height > 0;
+                    };
+
+                    const escapeCss = (value) => {
+                        if (window.CSS && typeof window.CSS.escape === 'function') {
+                            return window.CSS.escape(value);
+                        }
+                        return String(value).replace(/([ !"#$%&'()*+,./:;<=>?@[\\]^`{|}~])/g, '\\\\$1');
+                    };
+
+                    const cleanAttr = (value) => String(value).replace(/"/g, '\\"');
+
+                    const buildPath = (el) => {
+                        const path = [];
+                        let current = el;
+
+                        while (current && current.nodeType === 1 && path.length < 8) {
+                            let segment = current.tagName.toLowerCase();
+                            const id = current.getAttribute('id');
+                            const dataSlot = current.getAttribute('data-slot');
+                            const aria = current.getAttribute('aria-label');
+                            const classes = Array.from(current.classList || []).filter(Boolean);
+
+                            if (id) {
+                                segment += `#${escapeCss(id)}`;
+                            } else if (dataSlot) {
+                                segment += `[data-slot="${cleanAttr(dataSlot)}"]`;
+                            } else if (aria) {
+                                segment += `[aria-label="${cleanAttr(aria)}"]`;
+                            } else if (classes.length) {
+                                segment += classes.slice(0, 12).map((name) => `.${escapeCss(name)}`).join('');
+                            }
+
+                            let nth = 1;
+                            let sibling = current;
+                            while ((sibling = sibling.previousElementSibling)) {
+                                if (sibling.tagName === current.tagName) nth += 1;
+                            }
+                            segment += `:nth-of-type(${nth})`;
+                            path.unshift(segment);
+
+                            const candidate = path.join(' > ');
+                            try {
+                                if (document.querySelectorAll(candidate).length === 1) {
+                                    return candidate;
+                                }
+                            } catch (e) {
+                                // continue climbing
+                            }
+                            current = current.parentElement;
+                        }
+
+                        return path.join(' > ');
+                    };
+
+                    const nodes = Array.from(document.querySelectorAll('*'));
+                    const scored = [];
+
+                    for (const el of nodes) {
+                        if (!isVisible(el)) continue;
+
+                        const attrs = [
+                            el.getAttribute('aria-label'),
+                            el.getAttribute('data-slot'),
+                            el.getAttribute('id'),
+                            el.getAttribute('class'),
+                            el.getAttribute('role'),
+                            el.getAttribute('title'),
+                            el.tagName.toLowerCase(),
+                            el.textContent ? el.textContent.slice(0, 160) : ''
+                        ];
+                        const hay = normalize(attrs.join(' '));
+                        if (!hay) continue;
+
+                        let matched = 0;
+                        for (const tok of tokens) {
+                            if (hay.includes(tok)) matched += 1;
+                        }
+                        if (matched === 0) continue;
+
+                        const selector = buildPath(el);
+                        if (!selector) continue;
+
+                        // Prefer exact token coverage, then smaller DOM footprint.
+                        const score = matched * 100 - Math.min(hay.length, 200);
+                        scored.push({ selector, score });
+                    }
+
+                    scored.sort((a, b) => b.score - a.score);
+                    const deduped = [];
+                    const seen = new Set();
+                    for (const item of scored) {
+                        if (!seen.has(item.selector)) {
+                            seen.add(item.selector);
+                            deduped.push(item.selector);
+                        }
+                        if (deduped.length >= 8) break;
+                    }
+                    return deduped;
+                }""",
+                tokens
+            )
+        except Exception:
+            return []
+
+        if not isinstance(selectors, list):
+            return []
+        return [s.strip() for s in selectors if isinstance(s, str) and s.strip()]
+
+    async def _collect_generic_component_options(self, page: Page, limit: int = 8) -> List[str]:
+        """
+        Collect visible, likely-actionable component selectors when exact/fuzzy matching fails.
+        This keeps UX recoverable by offering selector buttons to the user.
+        """
+        try:
+            selectors = await page.evaluate(
+                """(maxItems) => {
+                    const limit = Number(maxItems) || 8;
+
+                    const isVisible = (el) => {
+                        if (!(el instanceof Element)) return false;
+                        const style = window.getComputedStyle(el);
+                        if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+                            return false;
+                        }
+                        const rect = el.getBoundingClientRect();
+                        return rect.width > 0 && rect.height > 0;
+                    };
+
+                    const escapeCss = (value) => {
+                        if (window.CSS && typeof window.CSS.escape === 'function') {
+                            return window.CSS.escape(value);
+                        }
+                        return String(value).replace(/([ !"#$%&'()*+,./:;<=>?@[\\]^`{|}~])/g, '\\\\$1');
+                    };
+
+                    const cleanAttr = (value) => String(value).replace(/"/g, '\\"');
+
+                    const buildPath = (el) => {
+                        const path = [];
+                        let current = el;
+
+                        while (current && current.nodeType === 1 && path.length < 8) {
+                            let segment = current.tagName.toLowerCase();
+                            const id = current.getAttribute('id');
+                            const dataSlot = current.getAttribute('data-slot');
+                            const aria = current.getAttribute('aria-label');
+                            const classes = Array.from(current.classList || []).filter(Boolean);
+
+                            if (id) {
+                                segment += `#${escapeCss(id)}`;
+                            } else if (dataSlot) {
+                                segment += `[data-slot="${cleanAttr(dataSlot)}"]`;
+                            } else if (aria) {
+                                segment += `[aria-label="${cleanAttr(aria)}"]`;
+                            } else if (classes.length) {
+                                segment += classes.slice(0, 12).map((name) => `.${escapeCss(name)}`).join('');
+                            }
+
+                            let nth = 1;
+                            let sibling = current;
+                            while ((sibling = sibling.previousElementSibling)) {
+                                if (sibling.tagName === current.tagName) nth += 1;
+                            }
+                            segment += `:nth-of-type(${nth})`;
+                            path.unshift(segment);
+
+                            const candidate = path.join(' > ');
+                            try {
+                                if (document.querySelectorAll(candidate).length === 1) {
+                                    return candidate;
+                                }
+                            } catch (e) {
+                                // continue climbing
+                            }
+                            current = current.parentElement;
+                        }
+
+                        return path.join(' > ');
+                    };
+
+                    const prioritySelectors = [
+                        '[aria-label]',
+                        '[data-slot]',
+                        '[role="tablist"]',
+                        '[role="tab"]',
+                        'nav',
+                        'section',
+                        '[class*="card"]',
+                        '[class*="tab"]',
+                        'main'
+                    ];
+
+                    const out = [];
+                    const seen = new Set();
+                    for (const query of prioritySelectors) {
+                        const nodes = Array.from(document.querySelectorAll(query));
+                        for (const el of nodes) {
+                            if (!isVisible(el)) continue;
+                            const selector = buildPath(el);
+                            if (!selector || seen.has(selector)) continue;
+                            seen.add(selector);
+                            out.push(selector);
+                            if (out.length >= limit) {
+                                return out;
+                            }
+                        }
+                    }
+                    return out;
+                }""",
+                limit
+            )
+        except Exception:
+            return []
+
+        if not isinstance(selectors, list):
+            return []
+        return [s.strip() for s in selectors if isinstance(s, str) and s.strip()]
     
     async def capture_screenshot(self, url: str, output_path: str, 
                                  viewport: Optional[Dict] = None,
@@ -321,9 +797,9 @@ class WebsiteAnalyzer:
         # Convert localhost URLs for Docker container access
         url, extra_headers = convert_localhost_url(url)
         
-        # Use higher DPR for component captures so text/images stay sharp
+        # Use higher DPR for full-page/component captures so text/images stay sharp
         # when compared against Figma exports (typically scale=2).
-        capture_dpr = 2 if screenshot_mode == "component" else 1
+        capture_dpr = 2 if (screenshot_mode == "component" or full_page) else 1
         page = await self.browser.new_page(
             viewport=viewport or {"width": 1440, "height": 1024},
             device_scale_factor=capture_dpr
@@ -337,12 +813,16 @@ class WebsiteAnalyzer:
             # Navigate to URL and wait for initial load
             await page.goto(url, wait_until="networkidle", timeout=self.timeout)
             
-            # Execute login script if provided
-            if login_script:
-                await self._execute_login_script(page, login_script)
+            # Execute login script only when it has meaningful content.
+            normalized_login_script = (login_script or "").strip()
+            if normalized_login_script:
+                logger.info("Login script provided for capture; executing login flow before screenshot.")
+                await self._execute_login_script(page, normalized_login_script)
 
                 # Re-open the target page after login (to capture authenticated state)
                 await page.goto(url, wait_until="networkidle", timeout=self.timeout)
+            else:
+                logger.info("No login script provided for capture; skipping login flow.")
 
             # Wait for client-side frameworks to hydrate/render (React, Vue, Next.js, etc.)
             await self._wait_for_spa_hydration(page)
@@ -395,33 +875,110 @@ class WebsiteAnalyzer:
 
                 element = None
                 resolved_selector = None
+                ambiguous_options: List[str] = []
 
                 for candidate in selector_candidates:
                     try:
-                        await page.wait_for_selector(candidate, timeout=min(self.timeout, 8000))
-                        locator = page.locator(candidate).first
-                        await locator.scroll_into_view_if_needed(timeout=3000)
-                        await page.wait_for_timeout(500)
-                        await self._trigger_viewport_lazy_content(page)
+                        # Use attached instead of visible so we can still diagnose hidden/template matches.
+                        await page.wait_for_selector(
+                            candidate,
+                            timeout=min(self.timeout, 3000),
+                            state="attached"
+                        )
+                        locator = page.locator(candidate)
+                        count = await locator.count()
+                        if count <= 0:
+                            continue
 
-                        box = await locator.bounding_box()
-                        if box and box.get("width", 0) > 0 and box.get("height", 0) > 0:
-                            element = locator
+                        # Some pages render hidden/template duplicates first in DOM.
+                        # Scan a small prefix and pick the first element with a real box.
+                        max_scan = min(count, 80)
+                        visible_matches: List[tuple[Any, int]] = []
+                        await self._trigger_viewport_lazy_content(page)
+                        for idx in range(max_scan):
+                            current = locator.nth(idx)
+                            try:
+                                if not await current.is_visible():
+                                    continue
+                            except Exception:
+                                continue
+
+                            try:
+                                await current.scroll_into_view_if_needed(timeout=3000)
+                            except Exception:
+                                # If scrolling fails, still try bbox check below.
+                                pass
+
+                            await page.wait_for_timeout(40)
+                            box = await current.bounding_box()
+                            if box and box.get("width", 0) > 0 and box.get("height", 0) > 0:
+                                visible_matches.append((current, idx))
+
+                        if len(visible_matches) == 1:
+                            element = visible_matches[0][0]
                             resolved_selector = candidate
                             break
+
+                        if len(visible_matches) > 1 and not ambiguous_options:
+                            # Keep first ambiguous option group so UI can offer picker buttons.
+                            for match, idx in visible_matches[:6]:
+                                option = await self._derive_disambiguated_selector(page, match, candidate, idx)
+                                if option:
+                                    ambiguous_options.append(option)
                     except Exception:
                         continue
 
                 if not element:
+                    fuzzy_options = await self._find_fuzzy_component_options(page, selector_input)
+                    if fuzzy_options:
+                        if len(fuzzy_options) == 1:
+                            fallback_locator = page.locator(fuzzy_options[0])
+                            if await fallback_locator.count() > 0:
+                                fallback = fallback_locator.first
+                                try:
+                                    await fallback.scroll_into_view_if_needed(timeout=3000)
+                                except Exception:
+                                    pass
+                                box = await fallback.bounding_box()
+                                if box and box.get("width", 0) > 0 and box.get("height", 0) > 0:
+                                    element = fallback
+                                    resolved_selector = fuzzy_options[0]
+                        else:
+                            options_json = json.dumps(fuzzy_options[:8])
+                            raise ValueError(
+                                "Component selector matched multiple visible elements. "
+                                f"Please choose one selector and retry. SELECTOR_OPTIONS_JSON={options_json}"
+                            )
+
+                if not element:
+                    if ambiguous_options:
+                        deduped_options = list(dict.fromkeys(opt.strip() for opt in ambiguous_options if opt and opt.strip()))
+                        options_json = json.dumps(deduped_options[:8])
+                        raise ValueError(
+                            "Component selector matched multiple visible elements. "
+                            f"Please choose one selector and retry. SELECTOR_OPTIONS_JSON={options_json}"
+                        )
+
+                    generic_options = await self._collect_generic_component_options(page, limit=8)
+                    if generic_options:
+                        options_json = json.dumps(generic_options[:8])
+                        raise ValueError(
+                            "Component selector did not match exactly, but similar visible components were found. "
+                            f"Please choose one selector and retry. SELECTOR_OPTIONS_JSON={options_json}"
+                        )
                     tried = " | ".join(selector_candidates[:8])
-                    raise ValueError(f"Component selector not found or not visible. Tried: {tried}")
+                    raise ValueError(
+                        "Component selector not found or not visible. "
+                        "Try using id:, aria-label:, data-slot:, or a shorter class list. "
+                        f"Tried: {tried}"
+                    )
 
                 await element.screenshot(path=output_path, scale="device")
                 logger.info(f"Component screenshot saved: {output_path} (resolved selector: {resolved_selector})")
                 return output_path
 
             # Default full-page screenshot mode
-            await page.screenshot(path=output_path, full_page=full_page)
+            await page.screenshot(path=output_path, full_page=full_page, scale="device")
             
             logger.info(f"Screenshot saved: {output_path}")
             return output_path

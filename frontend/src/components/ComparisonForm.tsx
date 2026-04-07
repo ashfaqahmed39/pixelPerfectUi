@@ -14,6 +14,7 @@ interface CachedFormData {
   comparisonMode: string
   screenshotMode?: 'fullpage' | 'component'
   componentSelector?: string
+  loginScript?: string
 }
 
 interface ComparisonFormProps {
@@ -22,9 +23,44 @@ interface ComparisonFormProps {
   onShowHistory?: () => void
 }
 
+const COMPONENT_SELECTOR_SUGGESTION_KEY = 'pixel_perfect_component_selector_suggestion'
+const LAST_FIGMA_TOKEN_KEY = 'pixel_perfect_last_figma_token'
+const LAST_LOGIN_SCRIPT_KEY = 'pixel_perfect_last_login_script'
+const LAST_LOGIN_ENABLED_KEY = 'pixel_perfect_last_login_enabled'
+const LAST_COMPONENT_SELECTOR_KEY = 'pixel_perfect_last_component_selector'
+
+const getStoredFigmaToken = (): string => {
+  try {
+    return localStorage.getItem(LAST_FIGMA_TOKEN_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+const getStoredLoginScript = (): string => {
+  try {
+    return localStorage.getItem(LAST_LOGIN_SCRIPT_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+const getStoredComponentSelector = (): string => {
+  try {
+    return localStorage.getItem(LAST_COMPONENT_SELECTOR_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+interface SelectorSuggestionPayload {
+  selector: string
+  autoRetry?: boolean
+}
+
 export default function ComparisonForm({ onComparisonStart, cachedData, onShowHistory }: ComparisonFormProps) {
   const [figmaUrl, setFigmaUrl] = useState(cachedData?.figmaUrl || '')
-  const [figmaToken, setFigmaToken] = useState(cachedData?.figmaToken || '')
+  const [figmaToken, setFigmaToken] = useState(cachedData?.figmaToken || getStoredFigmaToken())
   const [figmaNodeId, setFigmaNodeId] = useState(cachedData?.figmaNodeId || '')
   const [websiteUrl, setWebsiteUrl] = useState(cachedData?.websiteUrl || '')
   const [viewportWidth, setViewportWidth] = useState(cachedData?.viewportWidth || '1440')
@@ -36,9 +72,11 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   const [hasOAuthToken, setHasOAuthToken] = useState(false)
   const [useOAuth, setUseOAuth] = useState(true)
   const [enableLogin, setEnableLogin] = useState(false)
-  const [loginScript, setLoginScript] = useState('')
+  const [loginScript, setLoginScript] = useState(getStoredLoginScript())
   const [screenshotMode, setScreenshotMode] = useState<'fullpage' | 'component'>(cachedData?.screenshotMode || 'fullpage')
-  const [componentSelector, setComponentSelector] = useState(cachedData?.componentSelector || '')
+  const [componentSelector, setComponentSelector] = useState(cachedData?.componentSelector || getStoredComponentSelector())
+  const [autoRetryPending, setAutoRetryPending] = useState(false)
+  const [autoRetrySelector, setAutoRetrySelector] = useState('')
 
   const [figmaSource, setFigmaSource] = useState<'link' | 'upload'>('link')
   const [uploadedImage, setUploadedImage] = useState<{
@@ -61,6 +99,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   } | null>(null)
   const [uploadingWebsiteImage, setUploadingWebsiteImage] = useState(false)
   const websiteFileInputRef = useRef<HTMLInputElement>(null)
+  const formRef = useRef<HTMLFormElement>(null)
 
   // Extract node ID from Figma URL
   const extractNodeIdFromUrl = (url: string): string => {
@@ -185,16 +224,73 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   useEffect(() => {
     if (cachedData) {
       setFigmaUrl(cachedData.figmaUrl)
-      setFigmaToken(cachedData.figmaToken)
+      setFigmaToken(cachedData.figmaToken || getStoredFigmaToken())
       setFigmaNodeId(cachedData.figmaNodeId || '')
       setWebsiteUrl(cachedData.websiteUrl)
       setViewportWidth(cachedData.viewportWidth)
       setViewportHeight(cachedData.viewportHeight)
       setComparisonMode(cachedData.comparisonMode)
       setScreenshotMode(cachedData.screenshotMode || 'fullpage')
-      setComponentSelector(cachedData.componentSelector || '')
+      setComponentSelector(cachedData.componentSelector || getStoredComponentSelector())
+      const restoredLoginScript = (cachedData.loginScript || '').trim()
+      const fallbackScript = getStoredLoginScript().trim()
+      const finalScript = restoredLoginScript || fallbackScript
+      setLoginScript(finalScript)
+      setEnableLogin(false)
     }
   }, [cachedData])
+
+  useEffect(() => {
+    const rawSuggestion = localStorage.getItem(COMPONENT_SELECTOR_SUGGESTION_KEY)
+    if (!rawSuggestion) return
+    localStorage.removeItem(COMPONENT_SELECTOR_SUGGESTION_KEY)
+
+    let parsedSelector = ''
+    let shouldAutoRetry = false
+
+    try {
+      const parsed = JSON.parse(rawSuggestion) as SelectorSuggestionPayload
+      if (parsed && typeof parsed.selector === 'string') {
+        parsedSelector = parsed.selector.trim()
+        shouldAutoRetry = Boolean(parsed.autoRetry)
+      }
+    } catch {
+      parsedSelector = rawSuggestion.trim()
+      shouldAutoRetry = false
+    }
+
+    if (!parsedSelector) return
+
+    setWebsiteSource('url')
+    setScreenshotMode('component')
+    setComponentSelector(parsedSelector)
+    setAutoRetrySelector(parsedSelector)
+    setAutoRetryPending(shouldAutoRetry)
+    toast.info('Applied suggested component selector from previous error.')
+  }, [])
+
+  useEffect(() => {
+    if (!autoRetryPending || loading) return
+    if (websiteSource !== 'url') return
+
+    const selected = autoRetrySelector.trim()
+    if (!selected) return
+    if (screenshotMode !== 'component') return
+    if (componentSelector.trim() !== selected) return
+    if (!websiteUrl.trim()) return
+
+    setAutoRetryPending(false)
+    toast.info('Retrying comparison with selected selector...')
+    requestAnimationFrame(() => formRef.current?.requestSubmit())
+  }, [
+    autoRetryPending,
+    autoRetrySelector,
+    loading,
+    websiteSource,
+    screenshotMode,
+    componentSelector,
+    websiteUrl,
+  ])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -298,6 +394,23 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
       })
 
       // Don't show success toast here - wait for actual completion in ReportDisplay
+      const tokenToPersist = figmaToken.trim()
+      if (tokenToPersist) {
+        try {
+          localStorage.setItem(LAST_FIGMA_TOKEN_KEY, tokenToPersist)
+        } catch {
+          // Ignore storage errors silently.
+        }
+      }
+      try {
+        const scriptToPersist = loginScript.trim()
+        localStorage.setItem(LAST_LOGIN_SCRIPT_KEY, scriptToPersist)
+        localStorage.setItem(LAST_LOGIN_ENABLED_KEY, enableLogin ? '1' : '0')
+        localStorage.setItem(LAST_COMPONENT_SELECTOR_KEY, componentSelector.trim())
+      } catch {
+        // Ignore storage errors silently.
+      }
+
       onComparisonStart(
         {
           jobId: response.data.job_id,
@@ -313,6 +426,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
           comparisonMode,
           screenshotMode,
           componentSelector: screenshotMode === 'component' ? componentSelector.trim() : '',
+          loginScript: enableLogin ? loginScript.trim() : '',
         }
       )
     } catch (error: any) {
@@ -330,9 +444,9 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
         <h1 className="text-3xl md:text-4xl font-bold text-gray-900 mb-3">
           Compare Your <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary-600 to-purple-600">Design</span> to Reality
         </h1>
-        <p className="text-gray-600 max-w-2xl mx-auto">
+        <span className="text-gray-600 max-w-2xl mx-auto">
           Instantly detect visual inconsistencies between your Figma designs and live website implementation
-        </p>
+        </span>
       </div>
 
       {/* Main Form Card */}
@@ -377,7 +491,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
             <FigmaOAuth onTokenChange={setHasOAuthToken} />
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-8">
+          <form ref={formRef} onSubmit={handleSubmit} className="space-y-8">
             {/* Figma Input Section */}
             <div className="space-y-4">
               <div className="flex items-center gap-3 mb-4">
@@ -627,7 +741,7 @@ await page.getByRole('button', { name: 'Sign in' }).click();
 await page.waitForTimeout(1500); 
 await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout: 30000 });
 `}
-                          rows={7}
+                          rows={5}
                           className="w-full px-4 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-100 transition-all outline-none text-gray-900 placeholder-gray-400 text-sm font-mono"
                           required
                         />
@@ -672,13 +786,13 @@ await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout
                     {screenshotMode === 'component' && (
                       <div className="pl-4 border-l-2 border-emerald-200">
                         <label className="text-xs font-medium text-gray-700 mb-2 block">
-                          Comp absed selector provide the locator
+                          Comp based selector provide the locator
                         </label>
                         <textarea
                           value={componentSelector}
                           onChange={(e) => setComponentSelector(e.target.value)}
                           placeholder={`Example Locator or selector:
-'#hero-section'|'body'
+#hero-section| body | flex items-start justify-between gap-4
 `}
                           rows={2}
                           className="w-full px-4 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-100 transition-all outline-none text-gray-900 placeholder-gray-400 text-sm font-mono"
@@ -686,7 +800,7 @@ await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout
                         />
 
                         <p className="text-xs text-gray-500 mt-2">
-                          Use Selectors for the particular compnent like id and etc
+                          Use Selectors for the particular compnent like id , class , aria-label and etc
                         </p>
                       </div>
                     )}
