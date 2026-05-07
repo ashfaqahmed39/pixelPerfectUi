@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react'
-import { Clock, Trash2, ExternalLink, AlertCircle, AlertTriangle, X, Search, BarChart3, Globe, TrendingUp, Layers } from 'lucide-react'
+import { useState, useEffect, useRef } from 'react'
+import { Clock, Trash2, ExternalLink, AlertCircle, AlertTriangle, X, Search, BarChart3, Globe, TrendingUp, Layers, Ban, Upload } from 'lucide-react'
 import axios from 'axios'
 import { toast } from 'react-toastify'
+import { useAuth } from '../context/AuthContext'
 
 interface HistoryItem {
   id: string
@@ -16,6 +17,9 @@ interface HistoryItem {
   critical_count: number
   warning_count: number
   info_count: number
+  ignored_count?: number
+  screenshot_mode?: 'fullpage' | 'component'
+  login_script_used?: boolean
   status: string
   project_name?: string
   created_at: string
@@ -27,6 +31,7 @@ interface HistoryStats {
   avg_match_score: number
   total_differences_found: number
   unique_websites: number
+  figma_upload_files: number
 }
 
 interface HistoryViewProps {
@@ -35,9 +40,16 @@ interface HistoryViewProps {
 }
 
 export default function HistoryView({ onSelectJob, onClose }: HistoryViewProps) {
+  const { user } = useAuth()
+  const PAGE_SIZE = 20
+  const SCROLL_BOTTOM_OFFSET = 48
+  const listContainerRef = useRef<HTMLDivElement | null>(null)
   const [history, setHistory] = useState<HistoryItem[]>([])
   const [stats, setStats] = useState<HistoryStats | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [hasMore, setHasMore] = useState(true)
+  const [offset, setOffset] = useState(0)
   const [filter, setFilter] = useState<string>('')
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
@@ -45,7 +57,7 @@ export default function HistoryView({ onSelectJob, onClose }: HistoryViewProps) 
   const [deletingAll, setDeletingAll] = useState(false)
 
   useEffect(() => {
-    fetchHistory()
+    fetchHistory(true)
     fetchStats()
     
     // Prevent body scroll when modal is open
@@ -57,19 +69,58 @@ export default function HistoryView({ onSelectJob, onClose }: HistoryViewProps) 
     }
   }, [])
 
-  const fetchHistory = async () => {
+  const fetchHistory = async (reset = false) => {
+    if (!reset && (!hasMore || loadingMore || loading)) {
+      return
+    }
+
+    const nextOffset = reset ? 0 : offset
+
+    if (reset) {
+      setLoading(true)
+    } else {
+      setLoadingMore(true)
+    }
+
     try {
-      const response = await axios.get('/api/v1/history?limit=50&status=completed')
+      const response = await axios.get(`/api/v1/history?limit=${PAGE_SIZE}&offset=${nextOffset}&status=completed`)
       // Filter out failed comparisons (0% match score with no differences usually means error)
       const successfulItems = response.data.items.filter(
         (item: HistoryItem) => item.status === 'completed' && item.match_score > 0
       )
-      setHistory(successfulItems)
+
+      if (reset) {
+        setHistory(successfulItems)
+      } else {
+        setHistory(prev => [...prev, ...successfulItems])
+      }
+
+      const fetchedCount = response.data.items.length
+      setOffset(nextOffset + fetchedCount)
+      setHasMore(fetchedCount === PAGE_SIZE)
     } catch (err) {
       console.error('Failed to fetch history:', err)
       toast.error('Failed to load comparison history')
     } finally {
-      setLoading(false)
+      if (reset) {
+        setLoading(false)
+      } else {
+        setLoadingMore(false)
+      }
+    }
+  }
+
+  const handleHistoryScroll = () => {
+    const container = listContainerRef.current
+    if (!container || loading || loadingMore || !hasMore) {
+      return
+    }
+
+    const { scrollTop, scrollHeight, clientHeight } = container
+    const remaining = scrollHeight - (scrollTop + clientHeight)
+
+    if (remaining <= SCROLL_BOTTOM_OFFSET) {
+      fetchHistory(false)
     }
   }
 
@@ -110,6 +161,8 @@ export default function HistoryView({ onSelectJob, onClose }: HistoryViewProps) 
       await axios.delete('/api/v1/history')
       setHistory([])
       setStats(null)
+      setHasMore(false)
+      setOffset(0)
       toast.success('All history deleted')
     } catch (err) {
       toast.error('Failed to delete history')
@@ -142,6 +195,12 @@ export default function HistoryView({ onSelectJob, onClose }: HistoryViewProps) 
     (item.project_name?.toLowerCase().includes(filter.toLowerCase()))
   )
 
+  const isUploadPath = (value?: string): boolean => {
+    const input = String(value || '').trim().toLowerCase()
+    if (!input) return false
+    return input.startsWith('uploads/') || input.includes('/uploads/') || input.startsWith('file://uploads/')
+  }
+
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[85vh] overflow-hidden border border-gray-100">
@@ -168,11 +227,11 @@ export default function HistoryView({ onSelectJob, onClose }: HistoryViewProps) 
 
         {/* Stats */}
         {stats && stats.total_comparisons > 0 && (
-          <div className="grid grid-cols-4 gap-3 p-4 bg-gradient-to-b from-gray-50 to-white border-b border-gray-100">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3 p-4 bg-gradient-to-b from-gray-50 to-white border-b border-gray-100">
             <div className="bg-white rounded-xl p-3 border border-gray-100 shadow-sm text-center">
               <div className="flex items-center justify-center gap-2 mb-1">
                 <Layers className="w-4 h-4 text-violet-500" />
-                <p className="text-xl font-bold text-gray-900">{stats.total_comparisons}</p>
+                <p className="text-xl font-bold text-gray-900">{user?.comparison_count ?? stats.total_comparisons}</p>
               </div>
               <p className="text-xs text-gray-500">Total Comparisons</p>
             </div>
@@ -198,6 +257,13 @@ export default function HistoryView({ onSelectJob, onClose }: HistoryViewProps) 
                 <p className="text-xl font-bold text-blue-600">{stats.unique_websites}</p>
               </div>
               <p className="text-xs text-gray-500">Unique Websites</p>
+            </div>
+            <div className="bg-white rounded-xl p-3 border border-gray-100 shadow-sm text-center">
+              <div className="flex items-center justify-center gap-2 mb-1">
+                <Upload className="w-4 h-4 text-cyan-500" />
+                <p className="text-xl font-bold text-cyan-600">{stats.figma_upload_files}</p>
+              </div>
+              <p className="text-xs text-gray-500">Figma Upload Files</p>
             </div>
           </div>
         )}
@@ -245,7 +311,11 @@ export default function HistoryView({ onSelectJob, onClose }: HistoryViewProps) 
         </div>
 
         {/* History List */}
-        <div className="overflow-y-auto max-h-[45vh]">
+        <div
+          ref={listContainerRef}
+          onScroll={handleHistoryScroll}
+          className="overflow-y-auto max-h-[45vh]"
+        >
           {loading ? (
             <div className="flex items-center justify-center py-12">
               <div className="animate-spin rounded-full h-8 w-8 border-2 border-violet-600 border-t-transparent"></div>
@@ -265,6 +335,10 @@ export default function HistoryView({ onSelectJob, onClose }: HistoryViewProps) 
                   key={item.id}
                   className="p-4 hover:bg-gray-50/50 transition-colors group"
                 >
+                  {(() => {
+                    const figmaUpload = isUploadPath(item.figma_url)
+                    const websiteUpload = isUploadPath(item.website_url)
+                    return (
                   <div className="flex items-center justify-between">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1.5">
@@ -283,16 +357,37 @@ export default function HistoryView({ onSelectJob, onClose }: HistoryViewProps) 
                             {item.project_name}
                           </span>
                         )}
+                        {figmaUpload && (
+                          <span className="px-2 py-0.5 bg-violet-100 text-violet-700 rounded-full text-xs font-medium">
+                            Figma Upload
+                          </span>
+                        )}
                       </div>
-                      <p className="text-sm text-gray-900 truncate font-medium">{item.website_url}</p>
+                      <p className="text-sm text-gray-900 truncate font-medium">
+                        {websiteUpload ? 'Website Upload' : item.website_url}
+                      </p>
                       <div className="flex items-center gap-4 mt-1.5 text-xs text-gray-500">
                         <span className="flex items-center gap-1">
                           <Clock className="w-3 h-3" />
                           {formatDate(item.created_at)}
                         </span>
-                        <span className="px-2 py-0.5 bg-gray-100 rounded-full">
-                          {item.viewport_name} ({item.viewport_width}x{item.viewport_height})
+                        {!websiteUpload && (
+                          <span className="px-2 py-0.5 bg-gray-100 rounded-full">
+                            Viewport ({item.viewport_width}x{item.viewport_height})
+                          </span>
+                        )}
+                        <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                          (item.screenshot_mode || 'fullpage') === 'component'
+                            ? 'bg-cyan-100 text-cyan-700'
+                            : 'bg-sky-100 text-sky-700'
+                        }`}>
+                          {(item.screenshot_mode || 'fullpage') === 'component' ? 'Component Based' : 'Fullpage'}
                         </span>
+                        {Boolean(item.login_script_used) && (
+                          <span className="px-2 py-0.5 bg-amber-100 text-amber-700 rounded-full text-xs font-medium">
+                            Login Script
+                          </span>
+                        )}
                         <span className="flex items-center gap-1 text-red-600">
                           <AlertCircle className="w-3 h-3" />
                           {item.critical_count}
@@ -301,6 +396,12 @@ export default function HistoryView({ onSelectJob, onClose }: HistoryViewProps) 
                           <AlertTriangle className="w-3 h-3" />
                           {item.warning_count}
                         </span>
+                        {(item.ignored_count ?? 0) > 0 && (
+                          <span className="flex items-center gap-1 text-gray-600">
+                            <Ban className="w-3 h-3" />
+                            {item.ignored_count}
+                          </span>
+                        )}
                       </div>
                     </div>
                     <div className="flex items-center gap-1 ml-4">
@@ -346,8 +447,15 @@ export default function HistoryView({ onSelectJob, onClose }: HistoryViewProps) 
                       )}
                     </div>
                   </div>
+                    )
+                  })()}
                 </div>
               ))}
+              {loadingMore && (
+                <div className="flex items-center justify-center py-4">
+                  <div className="animate-spin rounded-full h-6 w-6 border-2 border-violet-600 border-t-transparent"></div>
+                </div>
+              )}
             </div>
           )}
         </div>

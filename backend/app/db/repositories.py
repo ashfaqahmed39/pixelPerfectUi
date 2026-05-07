@@ -1,14 +1,14 @@
 """Repository classes for database operations using SQLAlchemy."""
 
 from sqlalchemy.orm import Session
-from sqlalchemy import desc
+from sqlalchemy import case, desc, func
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timedelta
 import json
 import logging
 
 from app.core.base_repository import BaseRepository
-from app.db.models import User, Comparison, ViewportResult, Job, OTPToken, ResetToken
+from app.db.models import User, Comparison, ViewportResult, Job, OTPToken, ResetToken, SystemConfig
 
 logger = logging.getLogger(__name__)
 
@@ -19,12 +19,26 @@ class UserRepository(BaseRepository[User]):
     def __init__(self, db: Session):
         super().__init__(User, db)
 
-    def create_user(self, email: str, password_hash: str, full_name: Optional[str] = None) -> User:
+    def create_user(
+        self,
+        email: str,
+        password_hash: str,
+        full_name: Optional[str] = None,
+        role: str = "user",
+        is_active: bool = True,
+        comparison_limit: int = 100,
+        comparison_used: int = 0,
+    ) -> User:
         """Create a new user."""
         return self.create(
             email=email.lower(),
             password_hash=password_hash,
-            full_name=full_name
+            full_name=full_name,
+            role=role,
+            is_active=is_active,
+            comparison_limit=comparison_limit,
+            comparison_used=comparison_used,
+            comparison_count=comparison_used,
         )
 
     def get_by_email(self, email: str) -> Optional[User]:
@@ -35,14 +49,172 @@ class UserRepository(BaseRepository[User]):
         """Update user fields."""
         return self.update(user, **kwargs)
 
+    def list_users(self, limit: int = 100, offset: int = 0) -> List[User]:
+        """List users ordered by most recent first."""
+        return (
+            self.db.query(User)
+            .order_by(desc(User.created_at))
+            .offset(offset)
+            .limit(limit)
+            .all()
+        )
+
+    def total_users(self) -> int:
+        """Get total user count."""
+        return self.db.query(User).count()
+
     def increment_comparison_count(self, user_id: str) -> int:
         """Increment user's comparison count and return new count."""
         user = self.get_by_id(user_id)
         if user:
+            user.comparison_used += 1
             user.comparison_count += 1
             self.db.commit()
             return user.comparison_count
         return 0
+
+    def consume_comparison_credit(self, user_id: str) -> Dict[str, Any]:
+        """Atomically consume one comparison credit for a user account."""
+        user = self.get_by_id(user_id)
+        if not user:
+            return {"ok": False, "reason": "not_found"}
+
+        if not user.is_active:
+            return {
+                "ok": False,
+                "reason": "inactive",
+                "comparison_used": user.comparison_used,
+                "comparison_limit": user.comparison_limit,
+            }
+
+        if user.role == "admin":
+            user.comparison_used += 1
+            user.comparison_count += 1
+            user.updated_at = datetime.utcnow()
+            self.db.commit()
+            self.db.refresh(user)
+            return {
+                "ok": True,
+                "comparison_used": user.comparison_used,
+                "comparison_limit": user.comparison_limit,
+                "remaining": max(user.comparison_limit - user.comparison_used, 0),
+            }
+
+        rows_updated = (
+            self.db.query(User)
+            .filter(
+                User.id == user_id,
+                User.is_active == True,
+                User.comparison_used < User.comparison_limit,
+            )
+            .update(
+                {
+                    User.comparison_used: User.comparison_used + 1,
+                    User.comparison_count: User.comparison_count + 1,
+                    User.updated_at: func.now(),
+                },
+                synchronize_session=False,
+            )
+        )
+
+        self.db.commit()
+
+        refreshed_user = self.get_by_id(user_id)
+
+        if rows_updated == 0:
+            if not refreshed_user:
+                return {"ok": False, "reason": "not_found"}
+            if not refreshed_user.is_active:
+                return {
+                    "ok": False,
+                    "reason": "inactive",
+                    "comparison_used": refreshed_user.comparison_used,
+                    "comparison_limit": refreshed_user.comparison_limit,
+                }
+            return {
+                "ok": False,
+                "reason": "limit_reached",
+                "comparison_used": refreshed_user.comparison_used,
+                "comparison_limit": refreshed_user.comparison_limit,
+                "remaining": max(refreshed_user.comparison_limit - refreshed_user.comparison_used, 0),
+            }
+
+        return {
+            "ok": True,
+            "comparison_used": refreshed_user.comparison_used,
+            "comparison_limit": refreshed_user.comparison_limit,
+            "remaining": max(refreshed_user.comparison_limit - refreshed_user.comparison_used, 0),
+        }
+
+    def refund_comparison_credit(self, user_id: str) -> Dict[str, Any]:
+        """Refund one consumed comparison credit for a non-admin user."""
+        user = self.get_by_id(user_id)
+        if not user:
+            return {"ok": False, "reason": "not_found"}
+
+        rows_updated = (
+            self.db.query(User)
+            .filter(
+                User.id == user_id,
+                User.comparison_used > 0,
+            )
+            .update(
+                {
+                    User.comparison_used: User.comparison_used - 1,
+                    User.comparison_count: case(
+                        (User.comparison_count > 0, User.comparison_count - 1),
+                        else_=0,
+                    ),
+                    User.updated_at: func.now(),
+                },
+                synchronize_session=False,
+            )
+        )
+
+        self.db.commit()
+        refreshed_user = self.get_by_id(user_id)
+
+        if not refreshed_user:
+            return {"ok": False, "reason": "not_found"}
+
+        return {
+            "ok": True,
+            "refunded": rows_updated > 0,
+            "comparison_used": refreshed_user.comparison_used,
+            "comparison_limit": refreshed_user.comparison_limit,
+            "remaining": max(refreshed_user.comparison_limit - refreshed_user.comparison_used, 0),
+        }
+
+
+class SystemConfigRepository(BaseRepository[SystemConfig]):
+    """Repository for system configuration settings."""
+
+    def __init__(self, db: Session):
+        super().__init__(SystemConfig, db)
+
+    def get_by_key(self, key: str) -> Optional[SystemConfig]:
+        """Get a config row by key."""
+        return self.db.query(SystemConfig).filter(SystemConfig.key == key).first()
+
+    def get_value(self, key: str, default: Optional[str] = None) -> Optional[str]:
+        """Get a config value by key."""
+        config = self.get_by_key(key)
+        if not config:
+            return default
+        return config.value
+
+    def set_value(self, key: str, value: str, description: Optional[str] = None) -> SystemConfig:
+        """Create or update a config value."""
+        config = self.get_by_key(key)
+        if config:
+            config.value = value
+            if description is not None:
+                config.description = description
+            self.db.commit()
+            self.db.refresh(config)
+            return config
+
+        return self.create(key=key, value=value, description=description)
 
 
 class ComparisonRepository(BaseRepository[Comparison]):

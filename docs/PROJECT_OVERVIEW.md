@@ -2,7 +2,7 @@
 
 ## 🎯 Project Summary
 
-A comprehensive Python + FastAPI tool that compares Figma designs with live websites to detect UI inconsistencies. Features a modern React frontend with real-time updates, multi-layer comparison (structural + visual + AI-ready), and detailed reporting.
+A comprehensive Python + FastAPI tool that compares Figma designs with live websites to detect UI inconsistencies. Features a modern React frontend with real-time updates, multi-layer comparison (structural + visual), and detailed reporting.
 
 ## 📦 What's Included
 
@@ -48,6 +48,16 @@ figma-website-diff/
 │   ├── tsconfig.json                # TypeScript config
 │   └── Dockerfile                   # Frontend container
 │
+├── admin-panel/                      # Separate Admin React + Vite App
+│   ├── src/
+│   │   ├── pages/                    # Login, Dashboard, Users
+│   │   ├── components/               # Reusable layout/table/modal components
+│   │   ├── services/                 # API layer for auth + admin endpoints
+│   │   └── context/                  # Admin auth state and guards
+│   ├── package.json
+│   ├── vite.config.ts
+│   └── Dockerfile
+│
 ├── docker-compose.yml               # Multi-container orchestration
 ├── README.md                        # Main documentation
 ├── SETUP.md                         # Step-by-step setup guide
@@ -83,6 +93,13 @@ figma-website-diff/
 - **Image Comparison**: React Compare Image
 - **Animations**: Framer Motion
 
+### Admin Frontend
+- **Framework**: React 18.2+ (separate app in `admin-panel/`)
+- **Build Tool**: Vite 5.0+
+- **Language**: TypeScript 5.2+
+- **Styling**: TailwindCSS 3.3+
+- **Security**: Protected routes, admin-role enforcement, 401/403 session handling
+
 ### DevOps
 - **Containerization**: Docker
 - **Orchestration**: Docker Compose
@@ -110,6 +127,13 @@ figma-website-diff/
 - ✅ Font usage analysis
 - ✅ Network interception ready
 - ✅ JavaScript rendering support
+- ✅ Selector-based component screenshot capture (`screenshot_mode=component` + `component_selector`)
+- ✅ Optional login script execution for authenticated pages before capture
+
+### 2.1 **Upload Modes**
+- ✅ Figma design image upload mode
+- ✅ Website screenshot upload mode
+- ✅ Unified upload API endpoint (`/api/v1/upload/image`)
 
 ### 3. **Comparison Engine**
 
@@ -146,6 +170,13 @@ figma-website-diff/
 - ✅ Visual diff images (side-by-side, overlay, highlight)
 - ✅ Match score calculation
 - ✅ Categorized difference list
+- ✅ CSV export of found issues from frontend report views
+
+### 5. **Admin-Editable System Configuration**
+- ✅ DB-backed `system_configs` store
+- ✅ Free comparisons for newly registered users is admin-editable
+- ✅ Figma request cooldown window in seconds is admin-editable
+- ✅ Existing users are not automatically modified when defaults change
 
 ### 5. **API & Real-time Updates**
 - ✅ RESTful API endpoints
@@ -231,6 +262,11 @@ npm run dev
 docker-compose up --build
 ```
 
+Access URLs:
+- Main frontend: http://localhost:5173
+- Admin panel: http://localhost:4173
+- Backend API: http://localhost:8000
+
 ## 🔧 Configuration Options
 
 ### Comparison Tolerances
@@ -270,8 +306,7 @@ docker-compose up --build
 
 ### Planned Features
 - [ ] **Figma Plugin**: Direct export from Figma without API tokens
-- [ ] **AI/ML Comparison**: Semantic similarity using CLIP or vision transformers
-- [ ] **Element Matching**: Intelligent pairing of Figma frames to DOM elements
+- [ ] **Element Matching**: Improved pairing of Figma frames to DOM elements
 - [ ] **Accessibility Audit**: WCAG compliance checking
 - [ ] **Multi-page Support**: Compare entire site maps
 - [ ] **Historical Tracking**: Track UI drift over time

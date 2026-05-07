@@ -119,7 +119,7 @@ async def verify_signup_otp(otp_data: OTPVerify):
     
     # Create access token and log user in
     access_token = create_access_token(
-        data={"sub": user.id, "email": user.email},
+        data={"sub": user.id, "email": user.email, "role": user.role},
         expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     )
     
@@ -166,6 +166,17 @@ async def login(credentials: UserLogin):
     user = authenticate_user(credentials.email, credentials.password)
     
     if not user:
+        existing_user = user_db.get_user_by_email(credentials.email)
+
+        # Show explicit inactive-account message when credentials are valid
+        # but account is deactivated.
+        if existing_user and verify_password(credentials.password, existing_user["password_hash"]):
+            if not existing_user.get("is_active", True):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="User deactivated. Please contact support."
+                )
+
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -174,10 +185,53 @@ async def login(credentials: UserLogin):
     
     # Create access token
     access_token = create_access_token(
-        data={"sub": user["id"], "email": user["email"]},
+        data={"sub": user["id"], "email": user["email"], "role": user.get("role", "user")},
         expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     )
     
+    return Token(access_token=access_token, token_type="bearer")
+
+
+@router.post("/admin/login", response_model=Token)
+async def admin_login(credentials: UserLogin):
+    """
+    Login for admin panel only.
+
+    Args:
+        credentials: Login credentials (email, password)
+
+    Returns:
+        JWT access token for admin users
+    """
+    user = authenticate_user(credentials.email, credentials.password)
+
+    if not user:
+        existing_user = user_db.get_user_by_email(credentials.email)
+
+        if existing_user and verify_password(credentials.password, existing_user["password_hash"]):
+            if not existing_user.get("is_active", True):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="User deactivated. Please contact support."
+                )
+
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if user.get("role", "user") != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access admin panel"
+        )
+
+    access_token = create_access_token(
+        data={"sub": user["id"], "email": user["email"], "role": user.get("role", "user")},
+        expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    )
+
     return Token(access_token=access_token, token_type="bearer")
 
 
@@ -233,8 +287,12 @@ async def update_profile(
         id=updated_user["id"],
         email=updated_user["email"],
         full_name=updated_user.get("full_name"),
+        role=updated_user.get("role", "user"),
         is_active=bool(updated_user.get("is_active", True)),
         comparison_count=updated_user.get("comparison_count", 0),
+        comparison_limit=updated_user.get("comparison_limit", 100),
+        comparison_used=updated_user.get("comparison_used", 0),
+        remaining_comparisons=updated_user.get("remaining_comparisons", 100),
         profile_image=updated_user.get("profile_image"),
         created_at=updated_user.get("created_at")
     )
@@ -483,8 +541,12 @@ async def google_callback(code: str, state: str):
                     logging.warning(f"Failed to update profile image for Google user: {e}")
         
         # Create access token using user ID (not email)
+        role = "admin" if (existing_user and existing_user.get("role") == "admin") else "user"
+        if not existing_user:
+            role = user.role
+
         access_token = create_access_token(
-            data={"sub": user_id},
+            data={"sub": user_id, "email": user_email, "role": role},
             expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
         )
         

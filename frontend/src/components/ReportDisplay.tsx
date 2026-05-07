@@ -1,13 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { ArrowLeft, Download, AlertCircle, AlertTriangle, Info, Loader2, ImageOff, Layers, Sparkles, SplitSquareHorizontal, TrendingUp, ChevronDown } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { ArrowLeft, Download, AlertCircle, AlertTriangle, Info, Loader2, ImageOff, Layers, Sparkles, SplitSquareHorizontal, TrendingUp, ChevronDown, Ban } from 'lucide-react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import axios from 'axios'
 import { toast } from 'react-toastify'
 import DiffViewer from './DiffViewer'
-import UserViewReport from './UserViewReport'
 import { useAuth } from '../context/AuthContext'
-import { fetchUserViewReport } from '../services/userViewReportService'
-import type { DiffReport, UserViewReportResponse } from '../types/report'
+import type { DiffReport } from '../types/report'
 
 interface ReportDisplayProps {
   jobId: string
@@ -28,6 +26,8 @@ interface ReportDisplayProps {
 }
 
 const COMPONENT_SELECTOR_SUGGESTION_KEY = 'pixel_perfect_component_selector_suggestion'
+const WEBSITE_URL_HISTORY_KEY = 'pixel_perfect_website_url_history'
+const ignoredDifferencesStorageKey = (jobId: string) => `pixel_perfect_ignored_differences_${jobId}`
 interface SelectorSuggestionPayload {
   selector: string
   autoRetry?: boolean
@@ -44,6 +44,22 @@ const escapeCsvCell = (value: string): string => `"${value.replace(/"/g, '""')}"
 
 const stripComparisonFailedPrefix = (message: string): string =>
   (message || '').replace(/^Comparison Failed:\s*/i, '').trim()
+
+const persistWebsiteUrlHistory = (url: string): void => {
+  const normalized = (url || '').trim()
+  if (!normalized || !/^https?:\/\//i.test(normalized)) return
+
+  try {
+    const raw = localStorage.getItem(WEBSITE_URL_HISTORY_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    const existing = Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string') : []
+
+    const deduped = [normalized, ...existing.filter((value) => value !== normalized)].slice(0, 10)
+    localStorage.setItem(WEBSITE_URL_HISTORY_KEY, JSON.stringify(deduped))
+  } catch {
+    // Ignore localStorage failures silently.
+  }
+}
 
 const extractSelectorOptions = (message: string): string[] => {
   const marker = 'SELECTOR_OPTIONS_JSON='
@@ -103,6 +119,13 @@ const extractSelectorOptions = (message: string): string[] => {
   }
 }
 
+const stripSelectorOptionsPayload = (message: string): string => {
+  const marker = 'SELECTOR_OPTIONS_JSON='
+  const markerIndex = message.indexOf(marker)
+  if (markerIndex === -1) return message
+  return message.slice(0, markerIndex).trimEnd()
+}
+
 export default function ReportDisplay({
   jobId,
   onBack,
@@ -110,6 +133,7 @@ export default function ReportDisplay({
   retryFormData = null
 }: ReportDisplayProps) {
   const navigate = useNavigate()
+  const location = useLocation()
   const { refreshUser } = useAuth()
   const [report, setReport] = useState<DiffReport | null>(null)
   const [progress, setProgress] = useState(0)
@@ -126,26 +150,76 @@ export default function ReportDisplay({
   const [containerWidth, setContainerWidth] = useState<number>(0)
   const [overlayOpacity, setOverlayOpacity] = useState(50)
   const [diffLoading, setDiffLoading] = useState(false)
-  const [diffThreshold, setDiffThreshold] = useState(40)
+  const [visualModeLoading, setVisualModeLoading] = useState(false)
+  const [diffThreshold, setDiffThreshold] = useState(60)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [figmaImageError, setFigmaImageError] = useState(false)
   const [websiteImageError, setWebsiteImageError] = useState(false)
   const [toastShown, setToastShown] = useState(false)
   const [retryingSelector, setRetryingSelector] = useState<string | null>(null)
-  const [diffFilter, setDiffFilter] = useState<'all' | 'critical' | 'warning'>('all')
-  const [userDiffFilter, setUserDiffFilter] = useState<'all' | 'critical' | 'warning'>('all')
-  const [activeReportView, setActiveReportView] = useState<'developer' | 'user'>('developer')
-  const [userViewReport, setUserViewReport] = useState<UserViewReportResponse | null>(null)
-  const [userViewLoading, setUserViewLoading] = useState(false)
-  const [userViewError, setUserViewError] = useState<string | null>(null)
+  const [diffFilter, setDiffFilter] = useState<'all' | 'critical' | 'warning' | 'info' | 'ignored'>('all')
+  const [ignoredDifferenceIds, setIgnoredDifferenceIds] = useState<Set<string>>(new Set())
   const [isDownloadMenuOpen, setIsDownloadMenuOpen] = useState(false)
+  const [isCancelling, setIsCancelling] = useState(false)
+  const [showStopConfirm, setShowStopConfirm] = useState(false)
+  const [progressPollingStopped, setProgressPollingStopped] = useState(false)
   const differencesSectionRef = useRef<HTMLDivElement>(null)
-  const userDifferencesSectionRef = useRef<HTMLDivElement>(null)
   const downloadMenuRef = useRef<HTMLDivElement>(null)
-  const userViewRequestStateRef = useRef<{ jobId: string; hasAttempted: boolean }>({
-    jobId,
-    hasAttempted: false
-  })
+  const isComparingStepsRoute = location.pathname.startsWith('/comparing-steps/')
+
+  useEffect(() => {
+    setProgressPollingStopped(false)
+  }, [jobId, isComparingStepsRoute])
+
+  const isCancelledState = useCallback((status?: string, message?: string, error?: string): boolean => {
+    const joined = `${status || ''} ${message || ''} ${error || ''}`.toLowerCase()
+    return joined.includes('cancelled') || joined.includes('stopped by user')
+  }, [])
+
+  const routeToNotFound = useCallback(() => {
+    navigate('/404', { replace: true })
+  }, [navigate])
+
+  const stopComparison = async () => {
+    if (!isComparingStepsRoute || isCancelling) return
+    setIsCancelling(true)
+    toast.info('Stopping comparison...')
+    navigate('/compare', { replace: true })
+
+    void axios.post(`/api/v1/job/${jobId}/cancel`, undefined, { timeout: 5000 })
+      .then(async () => {
+        try {
+          await refreshUser()
+        } catch {
+          // Ignore refresh errors after cancellation.
+        }
+      })
+      .catch(() => {
+        // User already moved away; failure will naturally stop at next backend check.
+      })
+  }
+
+  const preloadImage = useCallback((src: string): Promise<void> => {
+    return new Promise((resolve, reject) => {
+      const img = new Image()
+      let settled = false
+
+      const finish = (ok: boolean) => {
+        if (settled) return
+        settled = true
+        if (ok) resolve()
+        else reject(new Error(`Failed to load image: ${src}`))
+      }
+
+      img.onload = () => finish(true)
+      img.onerror = () => finish(false)
+      img.src = src
+
+      if (img.complete) {
+        finish((img.naturalWidth || 0) > 0)
+      }
+    })
+  }, [])
 
   useEffect(() => {
     const handleDocumentClick = (event: MouseEvent) => {
@@ -160,20 +234,81 @@ export default function ReportDisplay({
     }
   }, [])
 
-  const scrollToDifferencesWithFilter = (filter: 'all' | 'critical' | 'warning') => {
-    if (activeReportView === 'user') {
-      setUserDiffFilter(filter)
-      requestAnimationFrame(() => {
-        userDifferencesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      })
-      return
-    }
-
+  const scrollToDifferencesWithFilter = (filter: 'all' | 'critical' | 'warning' | 'info' | 'ignored') => {
     setDiffFilter(filter)
     requestAnimationFrame(() => {
       differencesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     })
   }
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(ignoredDifferencesStorageKey(jobId))
+      if (!raw) {
+        setIgnoredDifferenceIds(new Set())
+        return
+      }
+      const parsed = JSON.parse(raw)
+      const ids = Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string' && id.trim().length > 0) : []
+      setIgnoredDifferenceIds(new Set(ids))
+    } catch {
+      setIgnoredDifferenceIds(new Set())
+    }
+  }, [jobId])
+
+  useEffect(() => {
+    if (!report?.differences) return
+    const validIds = new Set(report.differences.map((diff) => diff.id))
+    const remoteIgnored = Array.isArray(report.ignored_difference_ids) ? report.ignored_difference_ids : null
+
+    setIgnoredDifferenceIds((prev) => {
+      const source = remoteIgnored ? new Set(remoteIgnored) : prev
+      const next = new Set(Array.from(source).filter((id) => validIds.has(id)))
+      try {
+        localStorage.setItem(ignoredDifferencesStorageKey(jobId), JSON.stringify(Array.from(next)))
+      } catch {
+        // Ignore localStorage persistence errors silently.
+      }
+      return next
+    })
+  }, [jobId, report?.differences, report?.ignored_difference_ids])
+
+  const persistIgnoredDifferences = useCallback(async (ids: string[]) => {
+    try {
+      const response = await axios.post(`/api/v1/report/${jobId}/ignore`, {
+        ignored_difference_ids: ids,
+      })
+      const updated = response.data as DiffReport
+      setReport(updated)
+      const nextIds = Array.isArray(updated.ignored_difference_ids) ? updated.ignored_difference_ids : ids
+      setIgnoredDifferenceIds(new Set(nextIds))
+      try {
+        localStorage.setItem(ignoredDifferencesStorageKey(jobId), JSON.stringify(nextIds))
+      } catch {
+        // Ignore localStorage persistence errors silently.
+      }
+    } catch {
+      toast.error('Failed to persist ignored differences. Please retry.')
+    }
+  }, [jobId])
+
+  const toggleIgnoreDifference = useCallback((differenceId: string) => {
+    setIgnoredDifferenceIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(differenceId)) {
+        next.delete(differenceId)
+      } else {
+        next.add(differenceId)
+      }
+      try {
+        localStorage.setItem(ignoredDifferencesStorageKey(jobId), JSON.stringify(Array.from(next)))
+      } catch {
+        // Ignore localStorage persistence errors silently.
+      }
+      void persistIgnoredDifferences(Array.from(next))
+      return next
+    })
+  }, [jobId, persistIgnoredDifferences])
 
   // Compute pixel difference between two images
   const computeDifference = useCallback((figmaUrl: string, websiteUrl: string, threshold: number) => {
@@ -298,6 +433,49 @@ export default function ReportDisplay({
     }
   }, [viewMode, diffThreshold, report?.figma_screenshot_url, report?.website_screenshot_url, computeDifference])
 
+  useEffect(() => {
+    const figmaSrc = report?.figma_screenshot_url
+    const websiteSrc = report?.website_screenshot_url
+
+    if (!figmaSrc || !websiteSrc || figmaImageError || websiteImageError) {
+      setVisualModeLoading(false)
+      return
+    }
+
+    if (viewMode === 'difference') {
+      setVisualModeLoading(false)
+      return
+    }
+
+    let cancelled = false
+
+    const prepareVisualMode = async () => {
+      setVisualModeLoading(true)
+      try {
+        await Promise.all([preloadImage(figmaSrc), preloadImage(websiteSrc)])
+      } catch {
+        // Let existing image error handlers surface fallback UI.
+      } finally {
+        if (!cancelled) {
+          setVisualModeLoading(false)
+        }
+      }
+    }
+
+    void prepareVisualMode()
+
+    return () => {
+      cancelled = true
+    }
+  }, [
+    viewMode,
+    report?.figma_screenshot_url,
+    report?.website_screenshot_url,
+    figmaImageError,
+    websiteImageError,
+    preloadImage,
+  ])
+
   // Smooth progress animation - interpolate between actual progress values
   useEffect(() => {
     if (displayProgress < progress) {
@@ -311,11 +489,13 @@ export default function ReportDisplay({
   }, [progress, displayProgress])
 
   useEffect(() => {
+    if (progressPollingStopped) return
     let progressInterval: ReturnType<typeof setInterval>
     let reportFetched = false  // Prevent multiple fetches/toasts
 
     const fetchReport = async (isHistorical: boolean): Promise<'ok' | 'pending' | 'error'> => {
       try {
+        if (isCancelling) return 'pending'
         const response = await axios.get(`/api/v1/report/${jobId}`)
         
         // Only process if we got a complete report (status 200)
@@ -325,13 +505,28 @@ export default function ReportDisplay({
         setReport(response.data)
         setLoading(false)
 
+        if (isCancelledState(response.data?.status, response.data?.message, response.data?.error)) {
+          setProgressPollingStopped(true)
+          routeToNotFound()
+          return 'error'
+        }
+
         if (response.data.status === 'failed') {
+          setProgressPollingStopped(true)
           const errorMsg = response.data.error || 'Comparison failed'
           setError(errorMsg)
+          try {
+            await refreshUser()
+          } catch {
+            // Ignore refresh errors after failed comparison.
+          }
           
           // Show toast only once - error is already displayed on the page
           // No toast needed here as the error page provides full details
         } else if (!isHistorical && !toastShown) {
+          if (retryFormData?.websiteUrl) {
+            persistWebsiteUrlHistory(retryFormData.websiteUrl)
+          }
           // Only show toast for new comparisons, not historical ones, and only once
           setToastShown(true)
           toast.success('Comparison completed successfully!')
@@ -340,6 +535,10 @@ export default function ReportDisplay({
         }
         return 'ok'
       } catch (err: any) {
+        if (err?.response?.status === 404) {
+          routeToNotFound()
+          return 'error'
+        }
         if (err.response?.status === 202) {
           // Still processing - this shouldn't happen since we only call after progress shows complete
           console.log('Unexpected 202 response when fetching report')
@@ -352,6 +551,11 @@ export default function ReportDisplay({
             const failedMessage = stripComparisonFailedPrefix(progressResponse.data.message || 'Comparison failed')
             setError(failedMessage || 'Comparison failed')
             setLoading(false)
+            try {
+              await refreshUser()
+            } catch {
+              // Ignore refresh errors after failed comparison.
+            }
             return 'error'
           }
         } catch {
@@ -366,6 +570,7 @@ export default function ReportDisplay({
     }
 
     const fetchProgress = async () => {
+      if (isCancelling) return
       try {
         const response = await axios.get(`/api/v1/progress/${jobId}`)
         setProgress(response.data.progress || 0)
@@ -373,26 +578,65 @@ export default function ReportDisplay({
         setCurrentStep(response.data.current_step || '')
         console.log('Progress update:', response.data.status, response.data.progress + '%', response.data.message)
 
+        if (isCancelledState(response.data?.status, response.data?.message)) {
+          clearInterval(progressInterval)
+          setProgressPollingStopped(true)
+          routeToNotFound()
+          return
+        }
+
         if (response.data.status === 'failed' && !reportFetched) {
           reportFetched = true
           clearInterval(progressInterval)
+          setProgressPollingStopped(true)
           const failedMessage = stripComparisonFailedPrefix(response.data.message || 'Comparison failed')
           setError(failedMessage || 'Comparison failed')
           setLoading(false)
+          try {
+            await refreshUser()
+          } catch {
+            // Ignore refresh errors after failed comparison.
+          }
           return
         }
 
         if (response.data.status === 'completed' && !reportFetched) {
+          if (isComparingStepsRoute) {
+            reportFetched = true
+            clearInterval(progressInterval)
+            navigate(`/result/${jobId}`, { replace: true, state: { fromHistory: false } })
+            return
+          }
+
           reportFetched = true
-          clearInterval(progressInterval)
-          await fetchReport(false)
+          const reportResult = await fetchReport(false)
+
+          if (reportResult === 'ok' || reportResult === 'error') {
+            clearInterval(progressInterval)
+            setProgressPollingStopped(true)
+            return
+          }
+
+          // Report endpoint can briefly return 202 right after progress flips to completed.
+          // Keep polling until report is finalized.
+          reportFetched = false
+          setProgressMessage('Finalizing report...')
+          setCurrentStep('report finalization')
         }
       } catch (err: any) {
         console.error('Error fetching progress:', err)
         clearInterval(progressInterval)
+        if (err?.response?.status === 404) {
+          setProgressPollingStopped(true)
+          routeToNotFound()
+          return
+        }
         // For direct URL access or history items without progress info, try report endpoint directly
         const reportResult = await fetchReport(true)
         if (reportResult !== 'ok') {
+          if (reportResult === 'error') {
+            setProgressPollingStopped(true)
+          }
           setError((prev) => prev || `Failed to fetch progress: ${err.message}`)
           setLoading(false)
         }
@@ -413,64 +657,78 @@ export default function ReportDisplay({
     return () => {
       clearInterval(progressInterval)
     }
-  }, [jobId])
+  }, [jobId, isComparingStepsRoute, isCancelling, navigate, refreshUser, isCancelledState, routeToNotFound, retryFormData, progressPollingStopped])
 
   useEffect(() => {
-    setActiveReportView('developer')
-    setUserViewReport(null)
-    setUserViewError(null)
-    setUserViewLoading(false)
-    setUserDiffFilter('all')
-    userViewRequestStateRef.current = { jobId, hasAttempted: false }
-  }, [jobId])
+    const visualPending = Boolean(report?.visual_processing) && report?.visual_status === 'processing'
+    const previewPending = Boolean(report?.issue_preview_processing) && report?.issue_preview_status === 'processing'
+    if (!visualPending && !previewPending) return
 
-  const loadUserViewReport = useCallback(async (forceRetry = false) => {
-    if (!report || report.status !== 'completed' || userViewLoading) return
+    let cancelled = false
+    const startedAt = Date.now()
+    let timeoutId: number | undefined
 
-    const requestState = userViewRequestStateRef.current
-    if (!forceRetry && requestState.jobId === jobId && requestState.hasAttempted) return
+    const getNextDelayMs = (): number => {
+      if (document.hidden) return 12000
+      const elapsedMs = Date.now() - startedAt
+      return elapsedMs < 20000 ? 3000 : 5000
+    }
 
-    userViewRequestStateRef.current = { jobId, hasAttempted: true }
-    setUserViewLoading(true)
-    setUserViewError(null)
+    const pollVisualStatus = async (): Promise<void> => {
+      try {
+        const response = await axios.get(`/api/v1/report/${jobId}`)
+        if (cancelled) return
 
-    try {
-      const response = await fetchUserViewReport(jobId)
-      setUserViewReport(response)
-      if (response.status === 'error' && response.error) {
-        setUserViewError(response.error)
+        const latest = response.data as DiffReport
+        setReport(latest)
+
+        const latestVisualPending = Boolean(latest.visual_processing) && latest.visual_status === 'processing'
+        const latestPreviewPending = Boolean(latest.issue_preview_processing) && latest.issue_preview_status === 'processing'
+        if (!latestVisualPending && !latestPreviewPending) {
+          return
+        }
+      } catch {
+        // Ignore transient polling errors; next tick will retry.
       }
-    } catch (err: any) {
-      const message = err?.response?.data?.detail || 'Failed to generate user-friendly report.'
-      setUserViewError(message)
-    } finally {
-      setUserViewLoading(false)
-    }
-  }, [jobId, report, userViewLoading])
 
+      if (cancelled) return
+      timeoutId = window.setTimeout(() => {
+        void pollVisualStatus()
+      }, getNextDelayMs())
+    }
+
+    void pollVisualStatus()
+
+    return () => {
+      cancelled = true
+      if (timeoutId) {
+        clearTimeout(timeoutId)
+      }
+    }
+  }, [jobId, report?.visual_processing, report?.visual_status, report?.issue_preview_processing, report?.issue_preview_status])
+
+  const stage0ReasonCode = report?.early_exit_reason?.code
+  const isEarlyExit = report?.report_mode === 'early_exit' || stage0ReasonCode === 'FULLY_MISMATCHED'
+  const hasStage0LowConfidence = !isEarlyExit && report?.stage_0_basic_match === false
+  const stage0Signals = (report?.decision_trace as any)?.signals || {}
+  const stage0Trace = (report?.decision_trace as any) || {}
+  const stage0LayoutScore = Number(stage0Signals?.layout_signal)
+  const stage0TextOverlapScore = Number(stage0Signals?.text_overlap_signal)
+  const stage0MatchedRatioScore = Number(stage0Signals?.matched_ratio_signal)
+  const stage0VisualScore = Number(stage0Signals?.visual_signal)
+  const stage0Confidence = String(stage0Trace?.confidence || '').toLowerCase()
+  const currentActiveDifferenceCount = (report?.differences || []).filter((diff) => !ignoredDifferenceIds.has(diff.id)).length
+  const hasDifferences = currentActiveDifferenceCount > 0
   const hasDeveloperViewContent = (report?.differences?.length ?? 0) > 0
-  const hasUserViewContent = Boolean(report?.summary)
-  const availableReportViews: Array<'developer' | 'user'> = []
-  if (hasDeveloperViewContent) availableReportViews.push('developer')
-  if (hasUserViewContent) availableReportViews.push('user')
+  const canDownloadCsv = hasDifferences
 
-  const effectiveReportView =
-    availableReportViews.includes(activeReportView)
-      ? activeReportView
-      : availableReportViews[0] ?? 'developer'
-  const shouldShowReportViewTabs = availableReportViews.length > 1
-
-  useEffect(() => {
-    if (effectiveReportView === 'user' && report?.status === 'completed') {
-      loadUserViewReport(false)
-    }
-  }, [effectiveReportView, report?.status, loadUserViewReport])
-
-  useEffect(() => {
-    if (effectiveReportView !== activeReportView) {
-      setActiveReportView(effectiveReportView)
-    }
-  }, [activeReportView, effectiveReportView])
+  const shouldShowVisualModeLoader =
+    visualModeLoading &&
+    viewMode !== 'difference' &&
+    Boolean(report?.figma_screenshot_url) &&
+    Boolean(report?.website_screenshot_url) &&
+    !figmaImageError &&
+    !websiteImageError
 
   const downloadReport = () => {
     if (report?.report_html_url) {
@@ -482,13 +740,19 @@ export default function ReportDisplay({
   }
 
   const downloadCSV = () => {
-    if (!report?.differences?.length) {
+    if (!report) {
+      toast.info('Report is not available to export yet.')
+      return
+    }
+
+    const exportableDifferences = report.differences.filter((diff) => !ignoredDifferenceIds.has(diff.id))
+    if (!exportableDifferences.length) {
       toast.info('No differences available to export.')
       return
     }
 
     const header = ['SL', 'Severity', 'Type', 'Description', 'Selector', 'Figma Value', 'Website Value']
-    const rows = report.differences.map((diff, index) => [
+    const rows = exportableDifferences.map((diff, index) => [
       String(index + 1),
       diff.severity || '',
       diff.type || '',
@@ -561,6 +825,45 @@ export default function ReportDisplay({
   const retryComparisonWithSelector = async (selector: string) => {
     const normalizedSelector = selector.trim()
     if (!normalizedSelector) return
+
+    try {
+      const liveSelectionResponse = await axios.post(`/api/v1/job/${jobId}/selector`, {
+        selector: normalizedSelector,
+      })
+      if (liveSelectionResponse?.data?.ok) {
+        setRetryingSelector(null)
+        setError(null)
+        setLoading(true)
+        setProgressMessage('Step 2 of 4: Selector received, continuing website capture...')
+        setCurrentStep('website capture')
+        toast.success('Selector accepted. Continuing without restarting.')
+        return
+      }
+    } catch (err: any) {
+      const status = err?.response?.status
+      const detail = err?.response?.data?.detail
+      const detailCode = String(detail?.code || '').toUpperCase()
+
+      if (status === 400) {
+        const message = detail?.message || 'Selected selector is invalid for the current request.'
+        setLoading(false)
+        setError(message)
+        toast.error(message)
+        return
+      }
+
+      if (status !== 409) {
+        const message = detail?.message || 'Failed to submit selector to the running job.'
+        setLoading(false)
+        setError(message)
+        toast.error(message)
+        return
+      }
+
+      if (detailCode === 'SELECTION_WINDOW_EXPIRED') {
+        toast.info('Selection window expired. Starting a fresh retry...')
+      }
+    }
 
     if (!retryFormData) {
       const payload: SelectorSuggestionPayload = { selector: normalizedSelector, autoRetry: true }
@@ -644,7 +947,7 @@ export default function ReportDisplay({
       }
 
       toast.success('Retry started with selected selector.')
-      navigate(`/result/${nextJobId}`, { state: { fromHistory: false } })
+      navigate(`/comparing-steps/${nextJobId}`, { state: { fromHistory: false } })
     } catch (err: any) {
       const message = err?.response?.data?.detail || 'Failed to retry comparison with selected selector.'
       setLoading(false)
@@ -654,6 +957,9 @@ export default function ReportDisplay({
       setRetryingSelector(null)
     }
   }
+
+  const liveSelectorOptions = extractSelectorOptions(progressMessage)
+  const showLiveSelectorPicker = loading && liveSelectorOptions.length > 0 && currentStep === 'selector selection'
 
   if (loading) {
     return (
@@ -671,7 +977,7 @@ export default function ReportDisplay({
           
           {/* Current Step Display */}
           <p className="text-gray-600 mb-2">
-            {progressMessage}
+            {stripSelectorOptionsPayload(progressMessage)}
           </p>
           {currentStep && (
             <p className="text-sm text-primary-600 font-medium mb-4">
@@ -703,6 +1009,88 @@ export default function ReportDisplay({
           <p className="text-xs text-gray-400 mt-6">
             This may take a minute. Please wait while we analyze your design and website.
           </p>
+
+          {showLiveSelectorPicker && (
+            <div className="max-w-3xl mx-auto mt-6">
+              <p className="text-sm font-semibold text-gray-800 mb-3">
+                Multiple components matched. Choose one selector to continue now:
+              </p>
+              <div className="grid gap-2">
+                {liveSelectorOptions.map((selector, idx) => (
+                  <button
+                    key={`${selector}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      setRetryingSelector(selector)
+                      void retryComparisonWithSelector(selector)
+                    }}
+                    disabled={Boolean(retryingSelector)}
+                    className="w-full text-left px-4 py-2 border border-gray-300 rounded-lg bg-white hover:bg-gray-50 text-sm font-mono text-gray-800"
+                    title={selector}
+                  >
+                    {retryingSelector === selector ? 'Applying selector...' : selector}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {isComparingStepsRoute && (
+            <div className="mt-5">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowStopConfirm(true)
+                }}
+                disabled={isCancelling}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition-colors disabled:opacity-60"
+              >
+                {isCancelling ? <Loader2 className="w-4 h-4 animate-spin" /> : <Ban className="w-4 h-4" />}
+                {isCancelling ? 'Stopping...' : 'Stop Comparison'}
+              </button>
+            </div>
+          )}
+
+          {showStopConfirm && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
+              <div className="w-full max-w-md rounded-xl bg-white shadow-2xl border border-gray-200 p-5 text-left">
+                <div className="flex items-start gap-3">
+                  <div className="mt-0.5 flex h-9 w-9 items-center justify-center rounded-full bg-rose-100 text-rose-700">
+                    <Ban className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-semibold text-gray-900">Stop this comparison?</h3>
+                    <p className="text-sm text-gray-600 mt-1">
+                      Current processing will be cancelled and you will return to home.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowStopConfirm(false)}
+                    disabled={isCancelling}
+                    className="px-4 py-2 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 transition-colors disabled:opacity-60"
+                  >
+                    Continue Comparison
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowStopConfirm(false)
+                      void stopComparison()
+                    }}
+                    disabled={isCancelling}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-rose-600 text-white hover:bg-rose-700 transition-colors disabled:opacity-60"
+                  >
+                    {isCancelling ? <Loader2 className="w-4 h-4 animate-spin" /> : <Ban className="w-4 h-4" />}
+                    {isCancelling ? 'Stopping...' : 'Yes, Stop'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     )
@@ -848,18 +1236,87 @@ export default function ReportDisplay({
   }
 
   const { summary } = report
-  const rawMatchScore = Number.isFinite(summary.match_score) ? summary.match_score : 0
+  const ignoredDifferences = (report.differences || []).filter((diff) => ignoredDifferenceIds.has(diff.id))
+  const activeDifferences = (report.differences || []).filter((diff) => !ignoredDifferenceIds.has(diff.id))
+  const metricsGridClass = ignoredDifferences.length > 0 ? 'grid-cols-2 md:grid-cols-5' : 'grid-cols-2 md:grid-cols-4'
+
+  const countBySeverity = (severity: 'critical' | 'warning' | 'info') =>
+    activeDifferences.filter((diff) => String(diff.severity).toLowerCase() === severity).length
+
+  const effectiveSummary = {
+    ...summary,
+    total_differences: activeDifferences.length,
+    critical: countBySeverity('critical'),
+    warnings: countBySeverity('warning'),
+    info: countBySeverity('info'),
+  }
+
+  const inferVisualScore = (): number | null => {
+    const stage1 = report.stage_1_detail_score
+    if (!Number.isFinite(stage1)) return null
+
+    const tracedVisual = Number((report.decision_trace as any)?.signals?.visual_signal)
+    if (Number.isFinite(tracedVisual)) {
+      return Math.max(0, Math.min(100, tracedVisual * 100))
+    }
+
+    const resolved = (summary.match_score - ((stage1 as number) * 0.70)) / 0.30
+    if (!Number.isFinite(resolved)) return null
+    return Math.max(0, Math.min(100, resolved))
+  }
+
+  const calculateAdjustedMatchScore = (): number => {
+    if (report.report_mode === 'early_exit') return summary.match_score
+
+    const penalty = activeDifferences.reduce((acc, diff) => {
+      const severity = String(diff.severity).toLowerCase()
+      if (severity === 'critical') return acc + 7
+      if (severity === 'warning') return acc + 3
+      return acc + 1
+    }, 0)
+    const adjustedDetailScore = Math.max(0, 100 - penalty)
+
+    const visual = inferVisualScore()
+    if (Number.isFinite(visual)) {
+      return Number(((adjustedDetailScore * 0.70) + ((visual as number) * 0.30)).toFixed(1))
+    }
+
+    return Number(adjustedDetailScore.toFixed(1))
+  }
+
+  const isScorePending = Boolean(report.visual_processing) || report.visual_status === 'processing'
+  const adjustedMatchScore = calculateAdjustedMatchScore()
+  const rawMatchScore = Number.isFinite(adjustedMatchScore) ? adjustedMatchScore : 0
   const matchScore = Math.max(0, Math.min(100, rawMatchScore))
-  const displayMatchScore = String(rawMatchScore)
+  const displayMatchScore = isScorePending ? '--' : String(rawMatchScore)
   const scoreTextClass =
     displayMatchScore.length >= 6
       ? 'text-lg'
       : displayMatchScore.length >= 5
         ? 'text-xl'
         : 'text-2xl'
-  const scoreStrokeColor = matchScore >= 80 ? '#10b981' : matchScore >= 60 ? '#f59e0b' : '#ef4444'
-  const scoreLabelColor = matchScore >= 80 ? 'text-green-600' : matchScore >= 60 ? 'text-amber-600' : 'text-red-600'
-  const scoreLabel = matchScore >= 80 ? 'Excellent Match' : matchScore >= 60 ? 'Good Match' : 'Needs Attention'
+  const scoreStrokeColor = isScorePending
+    ? '#a5b4fc'
+    : matchScore >= 80
+      ? '#10b981'
+      : matchScore >= 60
+        ? '#f59e0b'
+        : '#ef4444'
+  const scoreLabelColor = isScorePending
+    ? 'text-indigo-600'
+    : matchScore >= 80
+      ? 'text-green-600'
+      : matchScore >= 60
+        ? 'text-amber-600'
+        : 'text-red-600'
+  const scoreLabel = isScorePending
+    ? 'Calculating final score...'
+    : matchScore >= 80
+      ? 'Excellent Match'
+      : matchScore >= 60
+        ? 'Good Match'
+        : 'Needs Attention'
+  const showFinalMetricsLoading = isScorePending
 
   return (
     <div className="max-w-7xl mx-auto">
@@ -885,16 +1342,18 @@ export default function ReportDisplay({
           </button>
           {isDownloadMenuOpen && (
             <div className="absolute right-0 mt-2 w-48 rounded-lg border border-gray-200 bg-white shadow-lg z-20 p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsDownloadMenuOpen(false)
-                  downloadCSV()
-                }}
-                className="w-full text-left px-3 py-2 rounded-md text-sm text-gray-700 hover:bg-gray-100"
-              >
-                Download CSV
-              </button>
+              {canDownloadCsv && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsDownloadMenuOpen(false)
+                    downloadCSV()
+                  }}
+                  className="w-full text-left px-3 py-2 rounded-md text-sm text-gray-700 hover:bg-gray-100"
+                >
+                  Download CSV
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -924,6 +1383,40 @@ export default function ReportDisplay({
           {/* Redesigned Compact Summary Section */}
           <section className="mb-4">
             <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
+              {isEarlyExit && (
+                <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3">
+                  <p className="text-sm font-semibold text-rose-700">
+                    {report.early_exit_reason?.message || 'Design appears structurally different from the website'}
+                  </p>
+                  <p className="text-xs text-rose-600 mt-1">
+                    Stage-0 basic match gate failed. Detailed QA checks were skipped to avoid noisy results.
+                  </p>
+                </div>
+              )}
+              {hasStage0LowConfidence && (
+                <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
+                  <p className="text-sm font-semibold text-amber-700">
+                    {report.early_exit_reason?.message || 'Basic match confidence is low, but detailed QA continued'}
+                  </p>
+                  <p className="text-xs text-amber-700 mt-1">
+                    Stage-0 basic evidence gate was not fully met, however layout structure was similar enough to run detailed checks.
+                  </p>
+                  <p className="text-xs text-amber-700/90 mt-1">
+                    Confidence: {stage0Confidence === 'high' ? 'High' : stage0Confidence === 'medium' ? 'Medium' : 'Low'}.
+                  </p>
+                  <p className="text-xs text-amber-700/90 mt-1">
+                    Signals: layout {Number.isFinite(stage0LayoutScore) ? `${Math.round(stage0LayoutScore * 100)}%` : '--'}, text overlap {Number.isFinite(stage0TextOverlapScore) ? `${Math.round(stage0TextOverlapScore * 100)}%` : '--'}, matched text {Number.isFinite(stage0MatchedRatioScore) ? `${Math.round(stage0MatchedRatioScore * 100)}%` : '--'}, visual {Number.isFinite(stage0VisualScore) ? `${Math.round(stage0VisualScore * 100)}%` : '--'}.
+                  </p>
+                </div>
+              )}
+              {(report.visual_processing || report.issue_preview_processing) && (
+                <div className="mb-4 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-700 flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  {report.visual_processing
+                    ? 'Final visual analysis is running in background. The report will auto-update.'
+                    : 'Issue evidence previews are generating in background. The report will auto-update.'}
+                </div>
+              )}
               <div className="flex flex-col lg:flex-row lg:items-center gap-6 lg:gap-8">
                 {/* Left: Score Widget */}
                 <div className="flex items-center gap-4">
@@ -948,16 +1441,20 @@ export default function ReportDisplay({
                         stroke={scoreStrokeColor}
                         strokeWidth="8"
                         strokeDasharray={`${2 * Math.PI * 40}`}
-                        strokeDashoffset={`${2 * Math.PI * 40 * (1 - matchScore / 100)}`}
+                        strokeDashoffset={`${2 * Math.PI * 40 * (1 - (isScorePending ? 0.35 : matchScore / 100))}`}
                         strokeLinecap="round"
                       />
                     </svg>
                     {/* Score Text */}
                     <div className="absolute inset-0 flex flex-col items-center justify-center">
-                      <span className={`${scoreTextClass} font-semibold text-gray-900 leading-none whitespace-nowrap`}>
-                        {displayMatchScore}
-                        <span className="text-sm ml-0.5">%</span>
-                      </span>
+                      {isScorePending ? (
+                        <Loader2 className="w-7 h-7 text-indigo-500 animate-spin" />
+                      ) : (
+                        <span className={`${scoreTextClass} font-semibold text-gray-900 leading-none whitespace-nowrap`}>
+                          {displayMatchScore}
+                          <span className="text-sm ml-0.5">%</span>
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div>
@@ -970,19 +1467,25 @@ export default function ReportDisplay({
                 <div className="hidden lg:block h-20 w-px bg-gray-200" />
 
                 {/* Right: Metrics Grid */}
-                <div className="flex-1 grid grid-cols-2 md:grid-cols-4 gap-4 items-center">
+                <div className={`flex-1 grid ${metricsGridClass} gap-4 items-center`}>
                   {/* Total Differences */}
                   <button
                     type="button"
-                    onClick={() => scrollToDifferencesWithFilter('all')}
-                    className="relative flex justify-start w-full rounded-lg px-2 py-1 cursor-pointer hover:bg-gray-100/70 transition-colors"
+                    onClick={() => {
+                      if (!showFinalMetricsLoading) {
+                        scrollToDifferencesWithFilter('all')
+                      }
+                    }}
+                    className={`relative flex justify-start w-full rounded-lg px-2 py-1 transition-colors ${showFinalMetricsLoading ? 'cursor-default' : 'cursor-pointer hover:bg-gray-100/70'}`}
                   >
                     <div className="flex items-center gap-2">
                       <div className="flex items-center justify-center gap-1.5">
                         <div className="w-10 h-10 bg-gradient-to-br from-slate-600 to-gray-700 rounded-xl flex items-center justify-center shadow-lg flex-shrink-0">
                           <TrendingUp className="w-6 h-6 text-white" />
                         </div>
-                        <div className="text-2xl font-semibold text-gray-900 flex justify-center">{summary.total_differences}</div>
+                        <div className="text-2xl font-semibold text-gray-900 flex justify-center min-w-[28px]">
+                          {showFinalMetricsLoading ? <Loader2 className="w-5 h-5 animate-spin text-indigo-500" /> : effectiveSummary.total_differences}
+                        </div>
                         <div className="text-xs text-gray-500 mt-0.5">Total Differences</div>
                       </div>
                     </div>
@@ -991,15 +1494,21 @@ export default function ReportDisplay({
                   {/* Critical */}
                   <button
                     type="button"
-                    onClick={() => scrollToDifferencesWithFilter('critical')}
-                    className="relative flex justify-center rounded-lg px-2 py-1 border border-red-50 bg-red-50/70 shadow-sm w-full cursor-pointer hover:bg-red-100/70 transition-colors"
+                    onClick={() => {
+                      if (!showFinalMetricsLoading) {
+                        scrollToDifferencesWithFilter('critical')
+                      }
+                    }}
+                    className={`relative flex justify-center rounded-lg px-2 py-1 border border-red-50 bg-red-50/70 shadow-sm w-full transition-colors ${showFinalMetricsLoading ? 'cursor-default' : 'cursor-pointer hover:bg-red-100/70'}`}
                   >
                     <div className="flex items-center flex-1 gap-2">
                       <div className="w-1 h-10 bg-red-600 rounded-full " />
                       <div className="text-center w-full">
                         <div className="flex items-center justify-center gap-1.5">
                           <AlertCircle className="w-4 h-4 text-red-500" />
-                          <span className="text-2xl font-semibold text-gray-900">{summary.critical}</span>
+                          <span className="text-2xl font-semibold text-gray-900 min-w-[28px] inline-flex justify-center">
+                            {showFinalMetricsLoading ? <Loader2 className="w-5 h-5 animate-spin text-indigo-500" /> : effectiveSummary.critical}
+                          </span>
                         </div>
                         <div className="text-xs text-gray-500 mt-0.5">Critical</div>
                       </div>
@@ -1009,15 +1518,21 @@ export default function ReportDisplay({
                   {/* Warnings */}
                   <button
                     type="button"
-                    onClick={() => scrollToDifferencesWithFilter('warning')}
-                    className="relative flex justify-center rounded-lg px-2 py-1 border border-amber-50 bg-amber-50/70 shadow-sm w-full cursor-pointer hover:bg-amber-100/70 transition-colors"
+                    onClick={() => {
+                      if (!showFinalMetricsLoading) {
+                        scrollToDifferencesWithFilter('warning')
+                      }
+                    }}
+                    className={`relative flex justify-center rounded-lg px-2 py-1 border border-amber-50 bg-amber-50/70 shadow-sm w-full transition-colors ${showFinalMetricsLoading ? 'cursor-default' : 'cursor-pointer hover:bg-amber-100/70'}`}
                   >
                     <div className="flex items-center flex-1 gap-2">
                       <div className="w-1 h-10 bg-yellow-500 rounded-full" />
                       <div className="text-center w-full">
                         <div className="flex items-center justify-center gap-1.5">
                           <AlertTriangle className="w-4 h-4 text-amber-500" />
-                          <span className="text-2xl font-semibold text-gray-900">{summary.warnings}</span>
+                          <span className="text-2xl font-semibold text-gray-900 min-w-[28px] inline-flex justify-center">
+                            {showFinalMetricsLoading ? <Loader2 className="w-5 h-5 animate-spin text-indigo-500" /> : effectiveSummary.warnings}
+                          </span>
                         </div>
                         <div className="text-xs text-gray-500 mt-0.5">Warnings</div>
                       </div>
@@ -1031,12 +1546,39 @@ export default function ReportDisplay({
                       <div className="text-center w-full">
                         <div className="flex items-center justify-center gap-1.5">
                           <Info className="w-4 h-4 text-blue-500" />
-                          <span className="text-2xl font-semibold text-gray-900">{summary.info}</span>
+                          <span className="text-2xl font-semibold text-gray-900 min-w-[28px] inline-flex justify-center">
+                            {showFinalMetricsLoading ? <Loader2 className="w-5 h-5 animate-spin text-indigo-500" /> : effectiveSummary.info}
+                          </span>
                         </div>
                         <div className="text-xs text-gray-500 mt-0.5">Info</div>
                       </div>
                     </div>
                   </div>
+
+                  {ignoredDifferences.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!showFinalMetricsLoading) {
+                          scrollToDifferencesWithFilter('ignored')
+                        }
+                      }}
+                      className={`relative flex justify-center rounded-lg px-2 py-1 border border-gray-200 bg-gray-50/80 shadow-sm w-full transition-colors ${showFinalMetricsLoading ? 'cursor-default' : 'cursor-pointer hover:bg-gray-100'}`}
+                    >
+                      <div className="flex items-center flex-1 gap-2">
+                        <div className="w-1 h-10 bg-gray-500 rounded-full" />
+                        <div className="text-center w-full">
+                          <div className="flex items-center justify-center gap-1.5">
+                            <Ban className="w-4 h-4 text-gray-500" />
+                            <span className="text-2xl font-semibold text-gray-900 min-w-[28px] inline-flex justify-center">
+                              {showFinalMetricsLoading ? <Loader2 className="w-5 h-5 animate-spin text-indigo-500" /> : ignoredDifferences.length}
+                            </span>
+                          </div>
+                          <div className="text-xs text-gray-500 mt-0.5">Ignored</div>
+                        </div>
+                      </div>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1050,50 +1592,64 @@ export default function ReportDisplay({
                   Visual Comparison
                 </h3>
                 {report.figma_screenshot_url && report.website_screenshot_url && !figmaImageError && !websiteImageError && (
-                  <div className="flex bg-gray-100 rounded-lg p-1">
-                    <button
-                      onClick={() => setViewMode('split')}
-                      className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
-                        viewMode === 'split' 
-                          ? 'bg-white text-gray-900 shadow-sm' 
-                          : 'text-gray-600 hover:text-gray-900'
-                      }`}
-                    >
-                      <SplitSquareHorizontal className="w-3.5 h-3.5" />
-                      Split
-                    </button>
-                    <button
-                      onClick={() => setViewMode('sideBySide')}
-                      className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all ${
-                        viewMode === 'sideBySide' 
-                          ? 'bg-white text-gray-900 shadow-sm' 
-                          : 'text-gray-600 hover:text-gray-900'
-                      }`}
-                    >
-                      Side by Side
-                    </button>
-                    <button
-                      onClick={() => setViewMode('overlay')}
-                      className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
-                        viewMode === 'overlay' 
-                          ? 'bg-white text-gray-900 shadow-sm' 
-                          : 'text-gray-600 hover:text-gray-900'
-                      }`}
-                    >
-                      <Layers className="w-3.5 h-3.5" />
-                      Overlay
-                    </button>
-                    <button
-                      onClick={() => setViewMode('difference')}
-                      className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
-                        viewMode === 'difference' 
-                          ? 'bg-white text-gray-900 shadow-sm' 
-                          : 'text-gray-600 hover:text-gray-900'
-                      }`}
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      Difference
-                    </button>
+                  <div className="flex items-center gap-2">
+                    <div className="flex bg-gray-100 rounded-lg p-1">
+                      <button
+                        onClick={() => {
+                          setVisualModeLoading(true)
+                          setViewMode('split')
+                        }}
+                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
+                          viewMode === 'split' 
+                            ? 'bg-white text-gray-900 shadow-sm' 
+                            : 'text-gray-600 hover:text-gray-900'
+                        }`}
+                      >
+                        <SplitSquareHorizontal className="w-3.5 h-3.5" />
+                        Split
+                      </button>
+                      <button
+                        onClick={() => {
+                          setVisualModeLoading(true)
+                          setViewMode('sideBySide')
+                        }}
+                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all ${
+                          viewMode === 'sideBySide' 
+                            ? 'bg-white text-gray-900 shadow-sm' 
+                            : 'text-gray-600 hover:text-gray-900'
+                        }`}
+                      >
+                        Side by Side
+                      </button>
+                      <button
+                        onClick={() => {
+                          setVisualModeLoading(true)
+                          setViewMode('overlay')
+                        }}
+                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
+                          viewMode === 'overlay' 
+                            ? 'bg-white text-gray-900 shadow-sm' 
+                            : 'text-gray-600 hover:text-gray-900'
+                        }`}
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                        Overlay
+                      </button>
+                      <button
+                        onClick={() => {
+                          setVisualModeLoading(false)
+                          setViewMode('difference')
+                        }}
+                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
+                          viewMode === 'difference' 
+                            ? 'bg-white text-gray-900 shadow-sm' 
+                            : 'text-gray-600 hover:text-gray-900'
+                        }`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Difference
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1132,8 +1688,12 @@ export default function ReportDisplay({
                 </div>
               )}
               
-              {/* Show split view first (default) */}
-              {report.figma_screenshot_url && report.website_screenshot_url && !figmaImageError && !websiteImageError && viewMode === 'split' ? (
+              {shouldShowVisualModeLoader ? (
+                <div className="rounded-lg border-2 border-gray-200 bg-gray-50 min-h-[320px] flex flex-col items-center justify-center">
+                  <Loader2 className="w-8 h-8 text-indigo-500 animate-spin mb-3" />
+                  <span className="text-sm text-gray-600">Preparing visual preview...</span>
+                </div>
+              ) : report.figma_screenshot_url && report.website_screenshot_url && !figmaImageError && !websiteImageError && viewMode === 'split' ? (
                 <div className="space-y-3">
               {/* Instructions */}
               <div className="p-3 bg-gray-50 rounded-lg text-center">
@@ -1270,7 +1830,7 @@ export default function ReportDisplay({
                   <input
                     type="range"
                     min="1"
-                    max="50"
+                    max="100"
                     value={diffThreshold}
                     onChange={(e) => setDiffThreshold(Number(e.target.value))}
                     className="w-full h-2 bg-gradient-to-r from-green-400 to-red-500 rounded-lg appearance-none cursor-pointer slider-thumb"
@@ -1344,38 +1904,7 @@ export default function ReportDisplay({
             </div>
           )}
 
-          {shouldShowReportViewTabs && (
-            <section className="mb-4">
-              <div className="inline-flex items-center bg-gray-100 rounded-lg p-1">
-                {hasDeveloperViewContent && (
-                  <button
-                    onClick={() => setActiveReportView('developer')}
-                    className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
-                      effectiveReportView === 'developer'
-                        ? 'bg-white text-gray-900 shadow-sm'
-                        : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  >
-                    Developer View
-                  </button>
-                )}
-                {hasUserViewContent && (
-                  <button
-                    onClick={() => setActiveReportView('user')}
-                    className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
-                      effectiveReportView === 'user'
-                        ? 'bg-white text-gray-900 shadow-sm'
-                        : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  >
-                    User View
-                  </button>
-                )}
-              </div>
-            </section>
-          )}
-
-          {effectiveReportView === 'developer' && hasDeveloperViewContent ? (
+          {!isEarlyExit && hasDeveloperViewContent ? (
             <>
               {/* Differences List */}
               <div ref={differencesSectionRef} id="detected-differences">
@@ -1383,21 +1912,11 @@ export default function ReportDisplay({
                   differences={report.differences}
                   activeFilter={diffFilter}
                   onFilterChange={setDiffFilter}
+                  ignoredDifferenceIds={ignoredDifferenceIds}
+                  onToggleIgnore={toggleIgnoreDifference}
                 />
               </div>
             </>
-          ) : hasUserViewContent ? (
-            <UserViewReport
-              rawReport={report}
-              userViewReport={userViewReport}
-              loading={userViewLoading}
-              error={userViewError}
-              onRetry={() => loadUserViewReport(true)}
-              activeFilter={userDiffFilter}
-              onFilterChange={setUserDiffFilter}
-              differencesSectionRef={userDifferencesSectionRef}
-              showDownloadButton={false}
-            />
           ) : null}
         </>
       

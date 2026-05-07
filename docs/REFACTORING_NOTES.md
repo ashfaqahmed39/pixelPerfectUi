@@ -152,6 +152,39 @@ Added response schemas in `app/models/schemas.py`:
 4. Implement query result caching for frequently accessed data
 5. Add connection pooling configuration (already configured in `app/db/base.py`)
 
+### 10. Admin Panel Integration ✅
+**Scope Added**:
+- Dedicated `admin-panel/` frontend app (React + TypeScript + Vite)
+- Admin-only route guard and session handling
+- Backend admin API module for user CRUD, password reset, status toggle, and comparison limit updates
+- Comparison quota enforcement in backend compare endpoints (non-bypassable from frontend)
+
+### 11. Report Formatter Env Coverage ✅
+Removed formatter environment variable guidance.
+
+### 12. Advanced Comparison Capability Coverage ✅
+Documented and aligned implemented capabilities:
+
+- Figma design upload mode
+- Website screenshot upload mode
+- Login script injection for authenticated website capture
+- Selector-based screenshot capture for component-level comparison
+- CSV download of found issues from report components
+
+### 13. Configurable Cooldown in System Config ✅
+- Added DB-backed system config key `figma_request_cooldown_seconds`
+- Exposed in admin settings UI and `/api/v1/admin/config`
+- Compare endpoints now read cooldown window from runtime config
+
+**New Admin Endpoints**:
+- `GET /api/v1/admin/users`
+- `POST /api/v1/admin/users`
+- `GET /api/v1/admin/users/{user_id}`
+- `PUT /api/v1/admin/users/{user_id}`
+- `PUT /api/v1/admin/users/{user_id}/password`
+- `PATCH /api/v1/admin/users/{user_id}/status`
+- `PATCH /api/v1/admin/users/{user_id}/comparison-limit`
+
 ## File Structure
 
 ### New Files Created:

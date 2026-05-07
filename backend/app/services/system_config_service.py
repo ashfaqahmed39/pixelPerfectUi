@@ -1,0 +1,221 @@
+"""System configuration service backed by database storage."""
+
+from typing import Any, Dict
+import logging
+import os
+
+from sqlalchemy.orm import Session
+
+from ..db.base import SessionLocal
+from ..db.repositories import SystemConfigRepository
+
+logger = logging.getLogger(__name__)
+
+FREE_COMPARISONS_FOR_NEW_USER_KEY = "free_comparisons_for_new_user"
+DEFAULT_FREE_COMPARISONS_FOR_NEW_USER = 5
+FREE_COMPARISONS_DESCRIPTION = "Default free comparisons assigned to newly signed-up users"
+
+ADMIN_COMPARISON_LIMIT_KEY = "admin_comparison_limit"
+DEFAULT_ADMIN_COMPARISON_LIMIT = int((os.getenv("ADMIN_COMPARISON_LIMIT") or "1000").strip() or "1000")
+ADMIN_COMPARISON_LIMIT_DESCRIPTION = "Default comparison limit for bootstrap admin user"
+
+FIGMA_REQUEST_COOLDOWN_SECONDS_KEY = "figma_request_cooldown_seconds"
+DEFAULT_FIGMA_REQUEST_COOLDOWN_SECONDS = int((os.getenv("FIGMA_REQUEST_COOLDOWN_SECONDS") or "120").strip() or "120")
+FIGMA_REQUEST_COOLDOWN_SECONDS_DESCRIPTION = "Cooldown window in seconds for uncached/force-refresh Figma requests per token"
+
+MAX_ISSUE_PREVIEWS_KEY = "max_issue_previews"
+DEFAULT_MAX_ISSUE_PREVIEWS = int((os.getenv("MAX_ISSUE_PREVIEWS") or "80").strip() or "80")
+MAX_ISSUE_PREVIEWS_DESCRIPTION = "Maximum number of issue evidence previews generated per report"
+
+
+SYSTEM_CONFIG_DEFAULTS: Dict[str, Dict[str, str]] = {
+    FREE_COMPARISONS_FOR_NEW_USER_KEY: {
+        "value": str(DEFAULT_FREE_COMPARISONS_FOR_NEW_USER),
+        "description": FREE_COMPARISONS_DESCRIPTION,
+    },
+    ADMIN_COMPARISON_LIMIT_KEY: {
+        "value": str(DEFAULT_ADMIN_COMPARISON_LIMIT),
+        "description": ADMIN_COMPARISON_LIMIT_DESCRIPTION,
+    },
+    FIGMA_REQUEST_COOLDOWN_SECONDS_KEY: {
+        "value": str(max(DEFAULT_FIGMA_REQUEST_COOLDOWN_SECONDS, 0)),
+        "description": FIGMA_REQUEST_COOLDOWN_SECONDS_DESCRIPTION,
+    },
+    MAX_ISSUE_PREVIEWS_KEY: {
+        "value": str(max(DEFAULT_MAX_ISSUE_PREVIEWS, 1)),
+        "description": MAX_ISSUE_PREVIEWS_DESCRIPTION,
+    },
+}
+
+
+class SystemConfigService:
+    """Service for reading and updating system config values."""
+
+    def _get_db(self) -> Session:
+        return SessionLocal()
+
+    def _ensure_defaults(self, repo: SystemConfigRepository):
+        for key, cfg in SYSTEM_CONFIG_DEFAULTS.items():
+            if repo.get_by_key(key) is None:
+                repo.set_value(key, cfg["value"], cfg["description"])
+
+    @staticmethod
+    def _parse_int(value: str, default: int) -> int:
+        try:
+            return int(value)
+        except Exception:  # noqa: BLE001
+            return default
+
+    def get_free_comparisons_for_new_user(self) -> int:
+        """Read free comparison default for new signups from DB."""
+        try:
+            db = self._get_db()
+            try:
+                repo = SystemConfigRepository(db)
+                self._ensure_defaults(repo)
+                value = repo.get_value(FREE_COMPARISONS_FOR_NEW_USER_KEY)
+
+                parsed = self._parse_int(value or "", DEFAULT_FREE_COMPARISONS_FOR_NEW_USER)
+                if parsed < 0:
+                    repo.set_value(
+                        FREE_COMPARISONS_FOR_NEW_USER_KEY,
+                        str(DEFAULT_FREE_COMPARISONS_FOR_NEW_USER),
+                        FREE_COMPARISONS_DESCRIPTION,
+                    )
+                    return DEFAULT_FREE_COMPARISONS_FOR_NEW_USER
+
+                return parsed
+            finally:
+                db.close()
+        except Exception as exc:
+            logger.error("Failed to read free comparisons config: %s", exc)
+            return DEFAULT_FREE_COMPARISONS_FOR_NEW_USER
+
+    def update_free_comparisons_for_new_user(self, value: int) -> int:
+        """Update free comparison default for future signups."""
+        if value < 0:
+            raise ValueError("free_comparisons_for_new_user must be non-negative")
+
+        db = self._get_db()
+        try:
+            repo = SystemConfigRepository(db)
+            self._ensure_defaults(repo)
+            repo.set_value(
+                FREE_COMPARISONS_FOR_NEW_USER_KEY,
+                str(value),
+                FREE_COMPARISONS_DESCRIPTION,
+            )
+            return value
+        finally:
+            db.close()
+
+    def get_admin_comparison_limit(self) -> int:
+        """Read default admin comparison limit from DB config."""
+        db = self._get_db()
+        try:
+            repo = SystemConfigRepository(db)
+            self._ensure_defaults(repo)
+            value = repo.get_value(ADMIN_COMPARISON_LIMIT_KEY, str(DEFAULT_ADMIN_COMPARISON_LIMIT))
+            parsed = self._parse_int(value or "", DEFAULT_ADMIN_COMPARISON_LIMIT)
+            return max(parsed, 0)
+        finally:
+            db.close()
+
+    def get_figma_request_cooldown_seconds(self) -> int:
+        """Read Figma cooldown window in seconds from DB config."""
+        db = self._get_db()
+        try:
+            repo = SystemConfigRepository(db)
+            self._ensure_defaults(repo)
+            value = repo.get_value(FIGMA_REQUEST_COOLDOWN_SECONDS_KEY, str(max(DEFAULT_FIGMA_REQUEST_COOLDOWN_SECONDS, 0)))
+            parsed = self._parse_int(value or "", max(DEFAULT_FIGMA_REQUEST_COOLDOWN_SECONDS, 0))
+            return max(parsed, 0)
+        finally:
+            db.close()
+
+    def get_max_issue_previews(self) -> int:
+        """Read max issue evidence preview count from DB config."""
+        db = self._get_db()
+        try:
+            repo = SystemConfigRepository(db)
+            self._ensure_defaults(repo)
+            value = repo.get_value(MAX_ISSUE_PREVIEWS_KEY, str(max(DEFAULT_MAX_ISSUE_PREVIEWS, 1)))
+            parsed = self._parse_int(value or "", max(DEFAULT_MAX_ISSUE_PREVIEWS, 1))
+            return max(parsed, 1)
+        finally:
+            db.close()
+
+    def get_admin_config(self) -> Dict[str, Any]:
+        """Return admin-editable config values."""
+        db = self._get_db()
+        try:
+            repo = SystemConfigRepository(db)
+            self._ensure_defaults(repo)
+
+            free_limit = self._parse_int(
+                repo.get_value(FREE_COMPARISONS_FOR_NEW_USER_KEY, str(DEFAULT_FREE_COMPARISONS_FOR_NEW_USER)) or "",
+                DEFAULT_FREE_COMPARISONS_FOR_NEW_USER,
+            )
+            admin_limit = self._parse_int(
+                repo.get_value(ADMIN_COMPARISON_LIMIT_KEY, str(DEFAULT_ADMIN_COMPARISON_LIMIT)) or "",
+                DEFAULT_ADMIN_COMPARISON_LIMIT,
+            )
+            figma_request_cooldown_seconds = self._parse_int(
+                repo.get_value(FIGMA_REQUEST_COOLDOWN_SECONDS_KEY, str(max(DEFAULT_FIGMA_REQUEST_COOLDOWN_SECONDS, 0))) or "",
+                max(DEFAULT_FIGMA_REQUEST_COOLDOWN_SECONDS, 0),
+            )
+            max_issue_previews = self._parse_int(
+                repo.get_value(MAX_ISSUE_PREVIEWS_KEY, str(max(DEFAULT_MAX_ISSUE_PREVIEWS, 1))) or "",
+                max(DEFAULT_MAX_ISSUE_PREVIEWS, 1),
+            )
+
+            return {
+                "free_comparisons_for_new_user": max(free_limit, 0),
+                "admin_comparison_limit": max(admin_limit, 0),
+                "figma_request_cooldown_seconds": max(figma_request_cooldown_seconds, 0),
+                "max_issue_previews": max(max_issue_previews, 1),
+            }
+        finally:
+            db.close()
+
+    def update_admin_config(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Update admin-editable configuration values."""
+        free_limit = payload["free_comparisons_for_new_user"]
+        if free_limit < 0:
+            raise ValueError("free_comparisons_for_new_user must be non-negative")
+
+        admin_comparison_limit = payload["admin_comparison_limit"]
+        if admin_comparison_limit < 0:
+            raise ValueError("admin_comparison_limit must be non-negative")
+
+        figma_request_cooldown_seconds = payload["figma_request_cooldown_seconds"]
+        if figma_request_cooldown_seconds < 0:
+            raise ValueError("figma_request_cooldown_seconds must be non-negative")
+
+        max_issue_previews = payload["max_issue_previews"]
+        if max_issue_previews < 1:
+            raise ValueError("max_issue_previews must be at least 1")
+
+        db = self._get_db()
+        try:
+            repo = SystemConfigRepository(db)
+            self._ensure_defaults(repo)
+
+            repo.set_value(FREE_COMPARISONS_FOR_NEW_USER_KEY, str(free_limit), FREE_COMPARISONS_DESCRIPTION)
+            repo.set_value(ADMIN_COMPARISON_LIMIT_KEY, str(admin_comparison_limit), ADMIN_COMPARISON_LIMIT_DESCRIPTION)
+            repo.set_value(
+                FIGMA_REQUEST_COOLDOWN_SECONDS_KEY,
+                str(figma_request_cooldown_seconds),
+                FIGMA_REQUEST_COOLDOWN_SECONDS_DESCRIPTION,
+            )
+            repo.set_value(
+                MAX_ISSUE_PREVIEWS_KEY,
+                str(max_issue_previews),
+                MAX_ISSUE_PREVIEWS_DESCRIPTION,
+            )
+            return self.get_admin_config()
+        finally:
+            db.close()
+
+
+system_config_service = SystemConfigService()

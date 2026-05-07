@@ -3,6 +3,37 @@
 ## Overview
 This guide covers migrating from raw SQL migrations to Alembic-managed migrations.
 
+## Admin Panel Schema Notes
+
+The admin panel relies on user-level RBAC and quota fields in `users` table:
+
+- `role` (`admin` or `user`)
+- `is_active`
+- `comparison_limit`
+- `comparison_used`
+- `comparison_count` (legacy-compatible counter)
+
+Current app startup includes compatibility migration logic for existing databases, but for production-grade schema control, prefer explicit Alembic revisions for these columns.
+
+## System Config Schema Notes
+
+New table:
+- `system_configs` (`key`, `value`, `description`, timestamps)
+
+Includes keys for:
+- `free_comparisons_for_new_user`
+- `admin_comparison_limit`
+- `figma_request_cooldown_seconds`
+
+## Feature Note: Upload/Selector/Login Script/CSV
+
+These features are implemented in service and UI layers and generally do not require schema changes:
+
+- Figma/Website upload mode
+- Login script injection for website capture
+- Selector-based component screenshot mode
+- CSV download of issues from report UI
+
 ## Prerequisites
 - PostgreSQL database running
 - DATABASE_URL environment variable set

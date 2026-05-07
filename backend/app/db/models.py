@@ -46,7 +46,10 @@ class User(Base, TimestampMixin):
     email = Column(String(255), unique=True, nullable=False, index=True)
     password_hash = Column(String(255), nullable=False)
     full_name = Column(String(255), nullable=True)
+    role = Column(String(20), default="user", nullable=False, index=True)
     is_active = Column(Boolean, default=True)
+    comparison_limit = Column(Integer, default=100, nullable=False)
+    comparison_used = Column(Integer, default=0, nullable=False)
     comparison_count = Column(Integer, default=0)
     profile_image = Column(Text, nullable=True)
 
@@ -57,6 +60,18 @@ class User(Base, TimestampMixin):
 
     def __repr__(self):
         return f"<User {self.email}>"
+
+
+class SystemConfig(Base, TimestampMixin):
+    """System-level key/value configuration."""
+    __tablename__ = "system_configs"
+
+    key = Column(String(100), primary_key=True)
+    value = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+
+    def __repr__(self):
+        return f"<SystemConfig {self.key}={self.value}>"
 
 
 class Comparison(Base, TimestampMixin):

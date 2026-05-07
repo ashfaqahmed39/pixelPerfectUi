@@ -6,6 +6,10 @@ from typing import Tuple, Optional, Dict
 import cv2
 from skimage.metrics import structural_similarity as ssim
 import imagehash
+import logging
+import time
+
+logger = logging.getLogger(__name__)
 
 
 class ImageComparator:
@@ -105,8 +109,15 @@ class ImageComparator:
         return threshold_diff
 
 
-def create_visual_diff(img1_path: str, img2_path: str, output_path: str, 
-                      mode: str = "side-by-side") -> str:
+def create_visual_diff(
+    img1_path: str,
+    img2_path: str,
+    output_path: str,
+    mode: str = "side-by-side",
+    max_height: Optional[int] = None,
+    allow_upscale: bool = True,
+    png_compress_level: int = 6,
+) -> str:
     """
     Create a visual difference image.
     
@@ -115,22 +126,55 @@ def create_visual_diff(img1_path: str, img2_path: str, output_path: str,
         img2_path: Path to second image (Website)
         output_path: Path to save the diff image
         mode: "side-by-side", "overlay", or "highlight"
+        max_height: Optional output/image-processing height cap
+        allow_upscale: If False, never scale smaller images up
+        png_compress_level: PNG compression level (0 fast -> 9 smallest)
     
     Returns:
         Path to the created diff image
     """
+    total_start = time.perf_counter()
+
+    load_start = time.perf_counter()
     img1 = Image.open(img1_path).convert('RGB')
     img2 = Image.open(img2_path).convert('RGB')
+    load_elapsed_ms = int((time.perf_counter() - load_start) * 1000)
+    src1_size = f"{img1.width}x{img1.height}"
+    src2_size = f"{img2.width}x{img2.height}"
     
-    # Resize to match
-    max_height = max(img1.height, img2.height)
-    img1 = img1.resize((int(img1.width * max_height / img1.height), max_height))
-    img2 = img2.resize((int(img2.width * max_height / img2.height), max_height))
+    # Resize strategy
+    resize_start = time.perf_counter()
+    source_max_height = max(img1.height, img2.height)
+    target_height = source_max_height
+    if max_height is not None and max_height > 0:
+        target_height = min(source_max_height, int(max_height))
+
+    upscale_prevented = False
+
+    def _resize_with_policy(img: Image.Image) -> Image.Image:
+        nonlocal upscale_prevented
+
+        desired_height = target_height
+        if not allow_upscale and desired_height > img.height:
+            desired_height = img.height
+            upscale_prevented = True
+
+        if desired_height <= 0 or desired_height == img.height:
+            return img
+
+        new_width = int(img.width * desired_height / img.height)
+        return img.resize((new_width, desired_height), Image.Resampling.LANCZOS)
+
+    img1 = _resize_with_policy(img1)
+    img2 = _resize_with_policy(img2)
+    resize_elapsed_ms = int((time.perf_counter() - resize_start) * 1000)
+
+    result_height = max(img1.height, img2.height)
     
     if mode == "side-by-side":
         # Create side-by-side comparison
         total_width = img1.width + img2.width + 4  # 4px separator
-        result = Image.new('RGB', (total_width, max_height), (255, 255, 255))
+        result = Image.new('RGB', (total_width, result_height), (255, 255, 255))
         result.paste(img1, (0, 0))
         result.paste(img2, (img1.width + 4, 0))
         
@@ -157,7 +201,30 @@ def create_visual_diff(img1_path: str, img2_path: str, output_path: str,
         highlight = Image.new('RGB', img2.size, (255, 0, 0))
         result.paste(highlight, mask=mask)
     
-    result.save(output_path, 'PNG', quality=95)
+    save_start = time.perf_counter()
+    result.save(output_path, 'PNG', compress_level=max(0, min(9, int(png_compress_level))))
+    save_elapsed_ms = int((time.perf_counter() - save_start) * 1000)
+
+    logger.info(
+        "VisualTiming stage=create_visual_diff elapsed_ms=%d load_ms=%d resize_ms=%d save_ms=%d mode=%s src1=%s src2=%s target_height=%d allow_upscale=%s upscale_prevented=%s out1=%sx%s out2=%sx%s out=%sx%s output=%s",
+        int((time.perf_counter() - total_start) * 1000),
+        load_elapsed_ms,
+        resize_elapsed_ms,
+        save_elapsed_ms,
+        mode,
+        src1_size,
+        src2_size,
+        target_height,
+        str(bool(allow_upscale)).lower(),
+        str(bool(upscale_prevented)).lower(),
+        img1.width,
+        img1.height,
+        img2.width,
+        img2.height,
+        result.width,
+        result.height,
+        output_path,
+    )
     return output_path
 
 
@@ -169,23 +236,37 @@ def calculate_similarity(img1_path: str, img2_path: str) -> Dict[str, float]:
         Dictionary with different similarity scores
     """
     comparator = ImageComparator()
-    
+    total_start = time.perf_counter()
+
+    ssim_elapsed_ms = 0
+    mse_elapsed_ms = 0
+    hash_elapsed_ms = 0
+
     try:
+        ssim_start = time.perf_counter()
         ssim_score = comparator.calculate_ssim(img1_path, img2_path)
+        ssim_elapsed_ms = int((time.perf_counter() - ssim_start) * 1000)
     except:
         ssim_score = 0.0
+        ssim_elapsed_ms = int((time.perf_counter() - ssim_start) * 1000)
     
     try:
+        mse_start = time.perf_counter()
         mse_score = comparator.calculate_mse(img1_path, img2_path)
+        mse_elapsed_ms = int((time.perf_counter() - mse_start) * 1000)
     except:
         mse_score = float('inf')
+        mse_elapsed_ms = int((time.perf_counter() - mse_start) * 1000)
     
     try:
+        hash_start = time.perf_counter()
         hash1 = comparator.calculate_perceptual_hash(img1_path)
         hash2 = comparator.calculate_perceptual_hash(img2_path)
         hash_distance = comparator.compare_hashes(hash1, hash2)
+        hash_elapsed_ms = int((time.perf_counter() - hash_start) * 1000)
     except:
         hash_distance = 999
+        hash_elapsed_ms = int((time.perf_counter() - hash_start) * 1000)
     
     # Normalize scores to 0-100 percentage
     ssim_percentage = ssim_score * 100
@@ -194,6 +275,16 @@ def calculate_similarity(img1_path: str, img2_path: str) -> Dict[str, float]:
     # Hash: 0 is identical, normalize (assuming max distance of 64 for 8x8 hash)
     hash_percentage = max(0, 100 - (hash_distance * 100 / 64))
     
+    logger.info(
+        "VisualTiming stage=calculate_similarity elapsed_ms=%d ssim_ms=%d mse_ms=%d hash_ms=%d img1=%s img2=%s",
+        int((time.perf_counter() - total_start) * 1000),
+        ssim_elapsed_ms,
+        mse_elapsed_ms,
+        hash_elapsed_ms,
+        img1_path,
+        img2_path,
+    )
+
     return {
         "ssim": round(ssim_percentage, 2),
         "mse": round(mse_percentage, 2),

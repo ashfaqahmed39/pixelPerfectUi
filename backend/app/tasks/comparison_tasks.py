@@ -1,10 +1,13 @@
 """Background tasks for comparison processing."""
 
 import logging
+import asyncio
+import time
 from pathlib import Path
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 import json
 import shutil
+import threading
 
 from app.models.schemas import ProgressUpdate, DiffReport
 from app.services.figma_extractor import FigmaExtractor
@@ -20,6 +23,484 @@ from app.utils.retry_handler import retry_async, NetworkError, get_user_friendly
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
+
+
+_pending_selector_requests: Dict[str, Dict[str, Any]] = {}
+_pending_selector_lock = threading.Lock()
+
+
+def _attach_run_context(report_dict: Optional[Dict[str, Any]], options: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if not isinstance(report_dict, dict):
+        return report_dict
+    run_context = {
+        "screenshot_mode": str(options.get("screenshot_mode") or "fullpage").strip().lower() or "fullpage",
+        "login_script_used": bool(str(options.get("login_script") or "").strip()),
+    }
+    report_dict["run_context"] = run_context
+    return report_dict
+
+
+async def wait_for_selector_choice(
+    job_id: str,
+    selector_options: List[str],
+    wait_seconds: int = 60,
+) -> Optional[str]:
+    """Wait for selector choice from frontend while keeping current browser session alive."""
+    options = [opt.strip() for opt in selector_options if isinstance(opt, str) and opt.strip()]
+    options = list(dict.fromkeys(options))
+    if not options:
+        return None
+
+    loop = asyncio.get_running_loop()
+    future: asyncio.Future[str] = loop.create_future()
+    expires_at = time.time() + wait_seconds
+
+    with _pending_selector_lock:
+        _pending_selector_requests[job_id] = {
+            "loop": loop,
+            "future": future,
+            "options": options,
+            "expires_at": expires_at,
+        }
+
+    options_json = json.dumps(options[:8])
+    job_storage.set_progress(
+        job_id,
+        ProgressUpdate(
+            job_id=job_id,
+            status="processing",
+            progress=50,
+            message=(
+                "Step 2 of 4: Multiple components found. "
+                "Select one within 1 minute to continue without restarting. "
+                f"SELECTOR_OPTIONS_JSON={options_json}"
+            ),
+            current_step="selector selection",
+        ),
+    )
+
+    try:
+        selected = await asyncio.wait_for(future, timeout=wait_seconds)
+        return selected.strip() if selected else None
+    except asyncio.TimeoutError:
+        return None
+    finally:
+        with _pending_selector_lock:
+            existing = _pending_selector_requests.get(job_id)
+            if existing and existing.get("future") is future:
+                _pending_selector_requests.pop(job_id, None)
+
+
+def submit_selector_choice(job_id: str, selector: str) -> Dict[str, Any]:
+    """Submit user-selected selector for an in-flight job waiting on selector input."""
+    normalized = (selector or "").strip()
+    if not normalized:
+        return {"ok": False, "code": "INVALID_SELECTOR", "message": "Selector is required."}
+
+    with _pending_selector_lock:
+        request = _pending_selector_requests.get(job_id)
+
+    if not request:
+        return {
+            "ok": False,
+            "code": "NO_PENDING_SELECTION",
+            "message": "No pending selector request for this job.",
+        }
+
+    if time.time() > float(request.get("expires_at", 0)):
+        with _pending_selector_lock:
+            _pending_selector_requests.pop(job_id, None)
+        return {
+            "ok": False,
+            "code": "SELECTION_WINDOW_EXPIRED",
+            "message": "Selector selection window has expired.",
+        }
+
+    options = request.get("options") or []
+    if normalized not in options:
+        return {
+            "ok": False,
+            "code": "SELECTOR_NOT_ALLOWED",
+            "message": "Selected selector is not in the offered options.",
+            "options": options,
+        }
+
+    loop = request.get("loop")
+    future = request.get("future")
+    if not loop or not future or future.done():
+        return {
+            "ok": False,
+            "code": "SELECTION_NOT_ACTIVE",
+            "message": "Selector request is no longer active.",
+        }
+
+    loop.call_soon_threadsafe(future.set_result, normalized)
+    return {"ok": True, "code": "SELECTION_ACCEPTED", "message": "Selector accepted."}
+
+
+def enqueue_comparison_job(
+    job_id: str,
+    figma_input: dict,
+    website_input: dict,
+    options: dict,
+    user_id: Optional[str] = None,
+    project_name: Optional[str] = None,
+    tags: Optional[List[str]] = None,
+):
+    """Run single comparison job in a dedicated daemon thread."""
+    def _runner():
+        asyncio.run(process_comparison_job(
+            job_id=job_id,
+            figma_input=figma_input,
+            website_input=website_input,
+            options=options,
+            user_id=user_id,
+            project_name=project_name,
+            tags=tags,
+        ))
+
+    threading.Thread(target=_runner, daemon=True, name=f"comparison-job-{job_id[:8]}").start()
+
+
+def enqueue_responsive_comparison_job(
+    job_id: str,
+    figma_input: dict,
+    website_input: dict,
+    viewports: List[dict],
+    options: dict,
+    project_name: Optional[str] = None,
+    tags: Optional[List[str]] = None,
+    user_id: Optional[str] = None,
+):
+    """Run responsive comparison job in a dedicated daemon thread."""
+    def _runner():
+        asyncio.run(process_responsive_comparison(
+            job_id=job_id,
+            figma_input=figma_input,
+            website_input=website_input,
+            viewports=viewports,
+            options=options,
+            project_name=project_name,
+            tags=tags,
+            user_id=user_id,
+        ))
+
+    threading.Thread(target=_runner, daemon=True, name=f"responsive-job-{job_id[:8]}").start()
+
+
+class JobCancelledError(Exception):
+    """Raised when a job is cancelled by the user."""
+
+
+def _ensure_job_not_cancelled(job_id: str):
+    if job_storage.is_cancelled(job_id):
+        raise JobCancelledError("Comparison stopped by user")
+
+
+def _format_wait_time(seconds: int) -> str:
+    """Format seconds for compact progress messages."""
+    total = max(int(seconds), 1)
+    minutes, rem_seconds = divmod(total, 60)
+    if minutes <= 0:
+        return f"{rem_seconds}s"
+    if rem_seconds == 0:
+        return f"{minutes}m"
+    return f"{minutes}m {rem_seconds}s"
+
+
+def _build_figma_rate_limit_retry_handler(job_id: str, progress: int):
+    """Create callback that reports Figma 429 retries to frontend progress."""
+
+    def _handler(event: Dict[str, object]):
+        attempt = int(event.get("attempt", 1))
+        max_retries = int(event.get("max_retries", 2))
+        delay_seconds = int(event.get("delay_seconds", 0))
+        wait_text = _format_wait_time(delay_seconds)
+
+        message = (
+            f"Step 1 of 4: Figma API rate-limited. Retrying ({attempt}/{max_retries}) in {wait_text}..."
+        )
+        job_storage.set_progress(
+            job_id,
+            ProgressUpdate(
+                job_id=job_id,
+                status="processing",
+                progress=progress,
+                message=message,
+                current_step="figma retry",
+            ),
+        )
+
+    return _handler
+
+
+def _handle_cancelled_job(job_id: str, user_id: Optional[str], message: str = "Comparison stopped by user"):
+    """Persist cancellation result and refund consumed quota."""
+    if user_id and job_storage.claim_cancel_refund(job_id):
+        refund_result = user_db.refund_comparison_credit(user_id)
+        if refund_result.get("ok") and refund_result.get("refunded"):
+            logger.info("Refunded comparison credit for cancelled job %s and user %s", job_id, user_id)
+        elif not refund_result.get("ok"):
+            logger.warning("Failed to refund comparison credit for cancelled job %s and user %s", job_id, user_id)
+
+    job_storage.set_progress(job_id, ProgressUpdate(
+        job_id=job_id,
+        status="cancelled",
+        progress=0,
+        message=message,
+        current_step="cancelled",
+    ))
+
+    try:
+        history_db.update_comparison_result(
+            job_id=job_id,
+            match_score=0,
+            total_differences=0,
+            critical_count=0,
+            warning_count=0,
+            info_count=0,
+            status="cancelled",
+            error_message=message,
+        )
+    except Exception:
+        logger.warning("Failed to persist cancelled status in comparison history for job %s", job_id)
+
+    cancelled_report = DiffReport(
+        job_id=job_id,
+        status="failed",
+        error=message,
+    )
+    cancelled_report.visual_processing = False
+    cancelled_report.visual_status = "failed"
+    job_storage.set_result(job_id, cancelled_report)
+
+    with _pending_selector_lock:
+        _pending_selector_requests.pop(job_id, None)
+
+
+def _run_visual_enrichment_background(
+    job_id: str,
+    report: DiffReport,
+    figma_data: Dict,
+    website_data: Dict,
+    output_dir: Path,
+    options: Dict,
+):
+    """Run heavy visual analysis asynchronously and update report when done."""
+    try:
+        enrichment_start = time.perf_counter()
+        _ensure_job_not_cancelled(job_id)
+        if job_storage.is_cancelled(job_id):
+            logger.info("Skipping visual enrichment for cancelled job %s", job_id)
+            return
+
+        comparator = UIComparator(
+            color_tolerance=options.get("tolerance", {}).get("color", settings.COLOR_TOLERANCE),
+            spacing_tolerance=options.get("tolerance", {}).get("spacing", settings.SPACING_TOLERANCE),
+            dimension_tolerance=options.get("tolerance", {}).get("dimension", settings.SPACING_TOLERANCE)
+        )
+
+        visual_compare_start = time.perf_counter()
+        enriched_report = comparator.enrich_report_with_visual(
+            report=report,
+            figma_data=figma_data,
+            website_data=website_data,
+            output_dir=output_dir,
+            job_id=job_id,
+        )
+        logger.info(
+            "VisualEnrichmentTiming stage=enrich_report_with_visual elapsed_ms=%d job_id=%s",
+            int((time.perf_counter() - visual_compare_start) * 1000),
+            job_id,
+        )
+
+        if job_storage.is_cancelled(job_id):
+            logger.info("Discarding visual enrichment result for cancelled job %s", job_id)
+            return
+
+        if getattr(enriched_report, "issue_preview_processing", False):
+            logger.info("Starting issue preview enrichment after visual stage for job %s", job_id)
+            try:
+                # Persist processing state so frontend can keep polling.
+                job_storage.set_result(job_id, enriched_report)
+            except Exception:
+                logger.warning("Failed to persist issue preview processing state for job %s", job_id)
+
+            preview_start = time.perf_counter()
+            enriched_report = comparator.enrich_report_with_issue_previews(
+                report=enriched_report,
+                figma_data=figma_data,
+                website_data=website_data,
+                output_dir=output_dir,
+                job_id=job_id,
+            )
+            logger.info(
+                "VisualEnrichmentTiming stage=issue_preview_enrichment elapsed_ms=%d job_id=%s",
+                int((time.perf_counter() - preview_start) * 1000),
+                job_id,
+            )
+
+        report_generator = ReportGenerator()
+        json_report_path = output_dir / "report.json"
+        _ensure_job_not_cancelled(job_id)
+        json_report_start = time.perf_counter()
+        report_generator.generate_json_report(enriched_report, json_report_path)
+        logger.info(
+            "VisualEnrichmentTiming stage=generate_json_report elapsed_ms=%d job_id=%s",
+            int((time.perf_counter() - json_report_start) * 1000),
+            job_id,
+        )
+
+        if options.get("generate_html_report", True):
+            _ensure_job_not_cancelled(job_id)
+            html_report_path = output_dir / "report.html"
+            comparison_data = history_db.get_comparison(job_id)
+            comparison_number = comparison_data.get('comparison_number') if comparison_data else None
+            html_report_start = time.perf_counter()
+            report_generator.generate_html_report(enriched_report, html_report_path, comparison_number=comparison_number)
+            enriched_report.report_html_url = f"/static/{job_id}/report.html"
+            logger.info(
+                "VisualEnrichmentTiming stage=generate_html_report elapsed_ms=%d job_id=%s",
+                int((time.perf_counter() - html_report_start) * 1000),
+                job_id,
+            )
+
+        report_dict = None
+        if hasattr(enriched_report, 'dict'):
+            try:
+                report_serialize_start = time.perf_counter()
+                report_dict = json.loads(enriched_report.json())
+                report_dict = _attach_run_context(report_dict, options)
+                logger.info(
+                    "VisualEnrichmentTiming stage=serialize_report_json elapsed_ms=%d job_id=%s",
+                    int((time.perf_counter() - report_serialize_start) * 1000),
+                    job_id,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to serialize enriched report to JSON: {e}")
+
+        history_update_start = time.perf_counter()
+        history_db.update_comparison_result(
+            job_id=job_id,
+            match_score=enriched_report.summary.match_score,
+            total_differences=enriched_report.summary.total_differences,
+            critical_count=enriched_report.summary.critical,
+            warning_count=enriched_report.summary.warnings,
+            info_count=enriched_report.summary.info,
+            status="completed",
+            figma_screenshot_url=enriched_report.figma_screenshot_url,
+            website_screenshot_url=enriched_report.website_screenshot_url,
+            visual_diff_url=enriched_report.visual_diff_url,
+            report_json=report_dict,
+        )
+        logger.info(
+            "VisualEnrichmentTiming stage=update_history_db elapsed_ms=%d job_id=%s",
+            int((time.perf_counter() - history_update_start) * 1000),
+            job_id,
+        )
+
+        set_result_start = time.perf_counter()
+        job_storage.set_result(job_id, enriched_report)
+        logger.info(
+            "VisualEnrichmentTiming stage=job_storage_set_result elapsed_ms=%d job_id=%s",
+            int((time.perf_counter() - set_result_start) * 1000),
+            job_id,
+        )
+        logger.info(
+            "VisualEnrichmentTiming stage=total elapsed_ms=%d job_id=%s",
+            int((time.perf_counter() - enrichment_start) * 1000),
+            job_id,
+        )
+        logger.info("Visual enrichment completed for job %s", job_id)
+
+    except Exception as e:
+        logger.error("Visual enrichment failed for job %s: %s", job_id, e, exc_info=True)
+        try:
+            report.visual_processing = False
+            report.visual_status = "failed"
+            job_storage.set_result(job_id, report)
+        except Exception:
+            logger.warning("Failed to persist visual enrichment failure state for job %s", job_id)
+
+
+def _run_issue_preview_enrichment_background(
+    job_id: str,
+    report: DiffReport,
+    figma_data: Dict,
+    website_data: Dict,
+    output_dir: Path,
+    options: Dict,
+):
+    """Run issue preview generation asynchronously and update report when done."""
+    try:
+        _ensure_job_not_cancelled(job_id)
+        if job_storage.is_cancelled(job_id):
+            logger.info("Skipping issue preview enrichment for cancelled job %s", job_id)
+            return
+
+        comparator = UIComparator(
+            color_tolerance=options.get("tolerance", {}).get("color", settings.COLOR_TOLERANCE),
+            spacing_tolerance=options.get("tolerance", {}).get("spacing", settings.SPACING_TOLERANCE),
+            dimension_tolerance=options.get("tolerance", {}).get("dimension", settings.SPACING_TOLERANCE)
+        )
+
+        preview_start = time.perf_counter()
+        enriched_report = comparator.enrich_report_with_issue_previews(
+            report=report,
+            figma_data=figma_data,
+            website_data=website_data,
+            output_dir=output_dir,
+            job_id=job_id,
+        )
+        logger.info(
+            "IssuePreviewTiming stage=issue_preview_enrichment elapsed_ms=%d job_id=%s",
+            int((time.perf_counter() - preview_start) * 1000),
+            job_id,
+        )
+
+        report_generator = ReportGenerator()
+        json_report_path = output_dir / "report.json"
+        report_generator.generate_json_report(enriched_report, json_report_path)
+
+        if options.get("generate_html_report", True):
+            html_report_path = output_dir / "report.html"
+            comparison_data = history_db.get_comparison(job_id)
+            comparison_number = comparison_data.get('comparison_number') if comparison_data else None
+            report_generator.generate_html_report(enriched_report, html_report_path, comparison_number=comparison_number)
+            enriched_report.report_html_url = f"/static/{job_id}/report.html"
+
+        report_dict = None
+        if hasattr(enriched_report, 'dict'):
+            try:
+                report_dict = json.loads(enriched_report.json())
+                report_dict = _attach_run_context(report_dict, options)
+            except Exception as e:
+                logger.warning(f"Failed to serialize issue-preview-enriched report to JSON: {e}")
+
+        history_db.update_comparison_result(
+            job_id=job_id,
+            match_score=enriched_report.summary.match_score,
+            total_differences=enriched_report.summary.total_differences,
+            critical_count=enriched_report.summary.critical,
+            warning_count=enriched_report.summary.warnings,
+            info_count=enriched_report.summary.info,
+            status="completed",
+            figma_screenshot_url=enriched_report.figma_screenshot_url,
+            website_screenshot_url=enriched_report.website_screenshot_url,
+            visual_diff_url=enriched_report.visual_diff_url,
+            report_json=report_dict,
+        )
+
+        job_storage.set_result(job_id, enriched_report)
+        logger.info("Issue preview enrichment completed for job %s", job_id)
+    except Exception as e:
+        logger.error("Issue preview enrichment failed for job %s: %s", job_id, e, exc_info=True)
+        try:
+            report.issue_preview_processing = False
+            report.issue_preview_status = "failed"
+            job_storage.set_result(job_id, report)
+        except Exception:
+            logger.warning("Failed to persist issue preview failure state for job %s", job_id)
 
 
 def _extract_figma_viewport(figma_data: Dict) -> Optional[Dict]:
@@ -75,7 +556,7 @@ async def process_comparison_job(
         user_id: User ID for privacy
     """
     try:
-        import asyncio
+        _ensure_job_not_cancelled(job_id)
         
         job_storage.set_progress(job_id, ProgressUpdate(
             job_id=job_id,
@@ -103,6 +584,8 @@ async def process_comparison_job(
         
         output_dir = Path(settings.OUTPUT_DIR) / job_id
         output_dir.mkdir(parents=True, exist_ok=True)
+
+        _ensure_job_not_cancelled(job_id)
         
         viewport = options.get("viewport", {"width": 1440, "height": 1024})
         history_db.save_comparison(
@@ -117,6 +600,8 @@ async def process_comparison_job(
         )
         
         await asyncio.sleep(1)  # Allow user to read the message
+
+        _ensure_job_not_cancelled(job_id)
         
         if figma_input["type"] == "file":
             figma_step_message = "Step 1 of 4: Fetching Figma Uploaded Image"
@@ -130,16 +615,24 @@ async def process_comparison_job(
             message=figma_step_message, current_step=figma_current_step
         ))
         
-        figma_extractor = FigmaExtractor()
+        figma_extractor = FigmaExtractor(
+            cancel_check=lambda: job_storage.is_cancelled(job_id),
+            rate_limit_retry_callback=_build_figma_rate_limit_retry_handler(
+                job_id, progress=25
+            ),
+        )
+        figma_export_ids: List[str] = []
 
         if figma_input["type"] == "url":
             figma_data = figma_extractor.extract_from_url(
                 figma_url=figma_input["value"],
                 access_token=figma_input.get("access_token", ""),
                 node_id=figma_input.get("node_id"),
-                output_dir=output_dir / "figma"
+                output_dir=None,
+                force_refresh=bool(options.get("force_refresh", False)),
+                include_images=False,
             )
-
+            figma_export_ids = figma_data.get("_export_ids", [])
         elif figma_input["type"] == "file":
             source_path = Path(figma_input["value"])
             if not source_path.is_absolute():
@@ -168,20 +661,46 @@ async def process_comparison_job(
                 status_code=400,
                 detail="Unsupported figma_input type. Supported: 'url' and 'file'."
             )
+
+        _ensure_job_not_cancelled(job_id)
         
         await asyncio.sleep(1)  # Allow user to read the message
+
+        _ensure_job_not_cancelled(job_id)
         
         if website_input["type"] == "file":
-            website_step_message = "Step 2 of 4: Fetching Website Uploaded Image"
+            website_step_message = "Step 2 of 4: Preparing screenshots for comparison..."
             website_current_step = "website fetch"
         else:
-            website_step_message = "Step 2 of 4: Navigating and Capturing website screenshot..."
+            website_step_message = "Step 2 of 4: Capturing website screenshot and Figma extraction in parallel..."
             website_current_step = "website capture"
 
         job_storage.set_progress(job_id, ProgressUpdate(
             job_id=job_id, status="processing", progress=50,
             message=website_step_message, current_step=website_current_step
         ))
+
+        parallel_stage_start = time.perf_counter()
+        website_capture_elapsed_ms = 0
+        figma_image_elapsed_ms = 0
+        figma_image_task: Optional[asyncio.Task] = None
+
+        if figma_input["type"] == "url" and figma_export_ids:
+            async def _export_figma_images() -> Dict[str, str]:
+                nonlocal figma_image_elapsed_ms
+                figma_image_start = time.perf_counter()
+                exports = await asyncio.to_thread(
+                    figma_extractor.export_image,
+                    figma_data["file_key"],
+                    figma_export_ids,
+                    2,
+                    "png",
+                    output_dir / "figma",
+                )
+                figma_image_elapsed_ms = int((time.perf_counter() - figma_image_start) * 1000)
+                return exports
+
+            figma_image_task = asyncio.create_task(_export_figma_images())
         
         if website_input["type"] == "url":
             viewport = options.get("viewport", {})
@@ -196,19 +715,51 @@ async def process_comparison_job(
             
             # Capture website with retry mechanism for network errors
             try:
-                website_data = await retry_async(
-                    analyze_website_async,
-                    url=website_input["value"],
-                    output_dir=output_dir / "website",
-                    viewport=viewport,
-                    timeout=settings.PLAYWRIGHT_TIMEOUT,
-                    login_script=options.get("login_script"),
-                    screenshot_mode=options.get("screenshot_mode", "fullpage"),
-                    component_selector=options.get("component_selector"),
-                    max_retries=3,
-                    initial_delay=2.0,
-                    backoff_factor=2.0
-                )
+                async def _selector_resolution_callback(selector_options: List[str]) -> Optional[str]:
+                    selected = await wait_for_selector_choice(job_id, selector_options, wait_seconds=60)
+                    if selected:
+                        job_storage.set_progress(  # Resume normal step messaging immediately.
+                            job_id,
+                            ProgressUpdate(
+                                job_id=job_id,
+                                status="processing",
+                                progress=50,
+                                message="Step 2 of 4: Selector received, continuing website capture...",
+                                current_step="website capture",
+                            ),
+                        )
+                    return selected
+
+                async def _capture_website() -> Dict:
+                    nonlocal website_capture_elapsed_ms
+                    website_capture_start = time.perf_counter()
+                    result = await retry_async(
+                        analyze_website_async,
+                        url=website_input["value"],
+                        output_dir=output_dir / "website",
+                        viewport=viewport,
+                        timeout=settings.PLAYWRIGHT_TIMEOUT,
+                        login_script=options.get("login_script"),
+                        screenshot_mode=options.get("screenshot_mode", "fullpage"),
+                        component_selector=options.get("component_selector"),
+                        selector_resolution_callback=_selector_resolution_callback,
+                        max_retries=3,
+                        initial_delay=2.0,
+                        backoff_factor=2.0
+                    )
+                    website_capture_elapsed_ms = int((time.perf_counter() - website_capture_start) * 1000)
+                    return result
+
+                website_task = asyncio.create_task(_capture_website())
+
+                if figma_image_task:
+                    website_data, figma_image_exports = await asyncio.gather(
+                        website_task,
+                        figma_image_task,
+                    )
+                    figma_data["image_exports"] = figma_image_exports
+                else:
+                    website_data = await website_task
             except NetworkError as e:
                 # Re-raise with more context
                 raise Exception(f"Failed to capture website after multiple attempts: {str(e)}") from e
@@ -232,8 +783,23 @@ async def process_comparison_job(
                 "elements": [],  # No elements extracted from uploaded image
                 "metadata": {"source": "upload"}
             }
+
+            if figma_image_task:
+                figma_data["image_exports"] = await figma_image_task
+
+        logger.info(
+            "ParallelTiming stage=figma_website_parallel elapsed_ms=%d job_id=%s website_capture_ms=%d figma_image_export_ms=%d",
+            int((time.perf_counter() - parallel_stage_start) * 1000),
+            job_id,
+            website_capture_elapsed_ms,
+            figma_image_elapsed_ms,
+        )
+
+        _ensure_job_not_cancelled(job_id)
         
         await asyncio.sleep(1)  # Allow user to read the message
+
+        _ensure_job_not_cancelled(job_id)
         
         job_storage.set_progress(job_id, ProgressUpdate(
             job_id=job_id, status="processing", progress=75,
@@ -245,10 +811,29 @@ async def process_comparison_job(
             spacing_tolerance=options.get("tolerance", {}).get("spacing", settings.SPACING_TOLERANCE),
             dimension_tolerance=options.get("tolerance", {}).get("dimension", settings.SPACING_TOLERANCE)
         )
-        
-        report = comparator.compare(figma_data, website_data, output_dir, job_id)
+
+        report = comparator.compare(figma_data, website_data, output_dir, job_id, include_visual=False)
+        has_figma_image = bool(figma_data.get("image_exports"))
+        has_website_image = bool(website_data.get("screenshot") or website_data.get("screenshot_path"))
+        should_run_visual_enrichment = (
+            has_figma_image
+            and has_website_image
+            and getattr(report, "report_mode", "detailed") != "early_exit"
+        )
+        should_run_issue_preview_enrichment = (
+            has_figma_image
+            and has_website_image
+            and getattr(report, "report_mode", "detailed") != "early_exit"
+            and len(getattr(report, "differences", []) or []) > 0
+        )
+        report.visual_processing = should_run_visual_enrichment
+        report.visual_status = "processing" if should_run_visual_enrichment else "not_started"
+        report.issue_preview_processing = should_run_issue_preview_enrichment
+        report.issue_preview_status = "processing" if should_run_issue_preview_enrichment else "not_started"
         
         await asyncio.sleep(1)  # Allow user to read the message
+
+        _ensure_job_not_cancelled(job_id)
         
         job_storage.set_progress(job_id, ProgressUpdate(
             job_id=job_id, status="processing", progress=95,
@@ -258,9 +843,11 @@ async def process_comparison_job(
         report_generator = ReportGenerator()
         
         json_report_path = output_dir / "report.json"
+        _ensure_job_not_cancelled(job_id)
         report_generator.generate_json_report(report, json_report_path)
         
         if options.get("generate_html_report", True):
+            _ensure_job_not_cancelled(job_id)
             html_report_path = output_dir / "report.html"
             comparison_data = history_db.get_comparison(job_id)
             comparison_number = comparison_data.get('comparison_number') if comparison_data else None
@@ -273,6 +860,7 @@ async def process_comparison_job(
             try:
                 import json
                 report_dict = json.loads(report.json())
+                report_dict = _attach_run_context(report_dict, options)
             except Exception as e:
                 logger.warning(f"Failed to serialize report to JSON: {e}")
                 report_dict = None
@@ -290,22 +878,58 @@ async def process_comparison_job(
             visual_diff_url=report.visual_diff_url if hasattr(report, 'visual_diff_url') else None,
             report_json=report_dict
         )
-        
-        if user_id:
-            new_count = user_db.increment_comparison_count(user_id)
-            logger.info(f"User {user_id} comparison count: {new_count}")
-        
+
         job_storage.set_progress(job_id, ProgressUpdate(
             job_id=job_id, status="completed", progress=100,
-            message="Comparison complete!"
+            message=(
+                "Comparison complete! Final visual analysis is running in background..."
+                if should_run_visual_enrichment
+                else (
+                    "Comparison complete! Generating issue previews in background..."
+                    if should_run_issue_preview_enrichment
+                    else "Comparison complete!"
+                )
+            )
         ))
-        
+
         job_storage.set_result(job_id, report)
+
+        if job_storage.is_cancelled(job_id):
+            logger.info("Job %s cancelled before visual enrichment start", job_id)
+            return
+
+        if should_run_visual_enrichment:
+            threading.Thread(
+                target=_run_visual_enrichment_background,
+                args=(job_id, report, figma_data, website_data, output_dir, options),
+                daemon=True,
+            ).start()
+        elif should_run_issue_preview_enrichment:
+            threading.Thread(
+                target=_run_issue_preview_enrichment_background,
+                args=(job_id, report, figma_data, website_data, output_dir, options),
+                daemon=True,
+            ).start()
         
         logger.info(f"Job {job_id} completed successfully")
         
+    except JobCancelledError as e:
+        logger.info("Job %s cancelled by user", job_id)
+        _handle_cancelled_job(job_id, user_id, str(e))
     except Exception as e:
+        if job_storage.is_cancelled(job_id):
+            logger.info("Job %s cancelled during in-flight operation", job_id)
+            _handle_cancelled_job(job_id, user_id, "Comparison stopped by user")
+            return
+
         logger.error(f"Error processing job {job_id}: {e}", exc_info=True)
+
+        if user_id:
+            refund_result = user_db.refund_comparison_credit(user_id)
+            if refund_result.get("ok") and refund_result.get("refunded"):
+                logger.info("Refunded comparison credit for failed job %s and user %s", job_id, user_id)
+            elif not refund_result.get("ok"):
+                logger.warning("Failed to refund comparison credit for job %s and user %s", job_id, user_id)
         
         # Get user-friendly error message
         error_message = str(e)
@@ -351,12 +975,14 @@ async def process_responsive_comparison(
     viewports: List[dict],
     options: dict,
     project_name: Optional[str] = None,
-    tags: Optional[List[str]] = None
+    tags: Optional[List[str]] = None,
+    user_id: Optional[str] = None,
 ):
     """
     Background task to process responsive comparison across multiple viewports.
     """
     try:
+        _ensure_job_not_cancelled(job_id)
         job_storage.set_progress(job_id, ProgressUpdate(
             job_id=job_id,
             status="processing",
@@ -377,6 +1003,8 @@ async def process_responsive_comparison(
         
         output_dir = Path(settings.OUTPUT_DIR) / job_id
         output_dir.mkdir(parents=True, exist_ok=True)
+
+        _ensure_job_not_cancelled(job_id)
         
         history_db.save_comparison(
             job_id=job_id,
@@ -385,7 +1013,8 @@ async def process_responsive_comparison(
             viewport={"width": 1440, "height": 1024},
             viewport_name="responsive",
             project_name=project_name,
-            tags=tags
+            tags=tags,
+            user_id=user_id,
         )
         
         job_storage.set_progress(job_id, ProgressUpdate(
@@ -401,19 +1030,28 @@ async def process_responsive_comparison(
             message="Extracting Figma design data..."
         ))
         
-        figma_extractor = FigmaExtractor()
+        figma_extractor = FigmaExtractor(
+            cancel_check=lambda: job_storage.is_cancelled(job_id),
+            rate_limit_retry_callback=_build_figma_rate_limit_retry_handler(
+                job_id, progress=10
+            ),
+        )
         figma_data = figma_extractor.extract_from_url(
             figma_url=figma_input["value"],
             access_token=figma_input.get("access_token", ""),
             node_id=figma_input.get("node_id"),
-            output_dir=output_dir / "figma"
+            output_dir=output_dir / "figma",
+            force_refresh=bool(options.get("force_refresh", False)),
         )
+
+        _ensure_job_not_cancelled(job_id)
         
         from app.models.schemas import ViewportResult, ResponsiveReport
         viewport_results = []
         total_viewports = len(viewports)
         
         for i, viewport in enumerate(viewports):
+            _ensure_job_not_cancelled(job_id)
             viewport_name = viewport["name"]
             viewport_width = viewport["width"]
             viewport_height = viewport["height"]
@@ -430,6 +1068,21 @@ async def process_responsive_comparison(
             
             # Capture website with retry mechanism
             try:
+                async def _selector_resolution_callback(selector_options: List[str]) -> Optional[str]:
+                    selected = await wait_for_selector_choice(job_id, selector_options, wait_seconds=60)
+                    if selected:
+                        job_storage.set_progress(
+                            job_id,
+                            ProgressUpdate(
+                                job_id=job_id,
+                                status="processing",
+                                progress=progress_base,
+                                message=f"Selector received, continuing {viewport_name} analysis...",
+                                current_step=f"viewport_{viewport_name}",
+                            ),
+                        )
+                    return selected
+
                 website_data = await retry_async(
                     analyze_website_async,
                     url=website_input["value"],
@@ -439,12 +1092,15 @@ async def process_responsive_comparison(
                     login_script=options.get("login_script"),
                     screenshot_mode=options.get("screenshot_mode", "fullpage"),
                     component_selector=options.get("component_selector"),
+                    selector_resolution_callback=_selector_resolution_callback,
                     max_retries=3,
                     initial_delay=2.0,
                     backoff_factor=2.0
                 )
             except NetworkError as e:
                 raise Exception(f"Failed to capture {viewport_name} viewport: {str(e)}") from e
+
+            _ensure_job_not_cancelled(job_id)
             
             comparator = UIComparator(
                 color_tolerance=options.get("tolerance", {}).get("color", settings.COLOR_TOLERANCE),
@@ -519,9 +1175,24 @@ async def process_responsive_comparison(
             json.dump(responsive_report.model_dump(mode='json'), f, indent=2, default=str)
         
         logger.info(f"Responsive job {job_id} completed successfully")
-        
+
+    except JobCancelledError as e:
+        logger.info("Responsive job %s cancelled by user", job_id)
+        _handle_cancelled_job(job_id, user_id, str(e))
     except Exception as e:
+        if job_storage.is_cancelled(job_id):
+            logger.info("Responsive job %s cancelled during in-flight operation", job_id)
+            _handle_cancelled_job(job_id, user_id, "Comparison stopped by user")
+            return
+
         logger.error(f"Error processing responsive job {job_id}: {e}", exc_info=True)
+
+        if user_id:
+            refund_result = user_db.refund_comparison_credit(user_id)
+            if refund_result.get("ok") and refund_result.get("refunded"):
+                logger.info("Refunded comparison credit for failed responsive job %s and user %s", job_id, user_id)
+            elif not refund_result.get("ok"):
+                logger.warning("Failed to refund comparison credit for responsive job %s and user %s", job_id, user_id)
         
         job_storage.set_progress(job_id, ProgressUpdate(
             job_id=job_id,

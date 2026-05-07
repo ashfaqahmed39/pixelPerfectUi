@@ -49,6 +49,7 @@ NAME                     STATUS                    PORTS
 pixel-perfect-backend    Up (healthy)             0.0.0.0:8000->8000/tcp
 pixel-perfect-db         Up (healthy)             0.0.0.0:5432->5432/tcp
 pixel-perfect-frontend   Up                       0.0.0.0:5173->5173/tcp
+pixel-perfect-admin-panel Up                      0.0.0.0:4173->4173/tcp
 ```
 
 ### Backend Health Check
@@ -59,6 +60,7 @@ pixel-perfect-frontend   Up                       0.0.0.0:5173->5173/tcp
 
 ### Services Accessible
 - **Frontend**: http://localhost:5173
+- **Admin Panel**: http://localhost:4173
 - **Backend API**: http://localhost:8000
 - **API Docs**: http://localhost:8000/docs
 - **PostgreSQL**: localhost:5432
@@ -71,6 +73,7 @@ pixel-perfect-frontend   Up                       0.0.0.0:5173->5173/tcp
 3. **`DOCKER_BUILD_FIX.md`** - Detailed troubleshooting guide
 4. **`SETUP.md`** - Comprehensive setup instructions
 5. **`.env`** - Environment configuration (not committed to git)
+6. **`admin-panel/`** - Separate admin frontend application
 
 ### Modified Files
 1. **`backend/Dockerfile`** - Fixed timeout issues with enhanced pip settings
@@ -83,6 +86,10 @@ pixel-perfect-frontend   Up                       0.0.0.0:5173->5173/tcp
 - ✅ SMTP configuration for emails
 - ✅ Figma OAuth credentials
 - ✅ Frontend URL configuration
+
+### Runtime Config Management
+- ✅ Backend stores editable runtime config in `system_configs`
+- ✅ Admin Panel -> Settings controls free signup comparisons and Figma request cooldown seconds
 
 ### Docker Volumes
 - `postgres-data`: Database persistence
@@ -164,6 +171,7 @@ docker-compose build --no-cache backend
 3. **Developer Experience**: Comprehensive documentation and helper scripts
 4. **Configuration Management**: Proper environment variable handling
 5. **Error Handling**: Clear error messages and troubleshooting guides
+6. **Comparison UX**: Upload modes, login script injection, selector screenshot mode, and CSV issue export documented
 
 ## 🎉 Success Metrics
 

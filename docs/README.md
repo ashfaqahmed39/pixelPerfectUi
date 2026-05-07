@@ -35,14 +35,19 @@ A powerful Python + FastAPI tool that compares Figma designs with live websites 
 - ✅ **PDF Export** - Download professional PDF reports
 - ✅ **Comparison History** - View and manage past comparisons
 - ✅ **Responsive Mode** - Compare designs across multiple viewports
+- ✅ **Dedicated Admin Panel** - Separate `admin-panel/` React app for admin-only user and quota management
+- ✅ **Admin User Management APIs** - Create/update users, reset passwords, activate/deactivate accounts, and manage comparison limits
+- ✅ **System Config in Admin Settings** - Update free comparisons for new users without code changes
+- ✅ **Admin Comparison Limit Config** - Manage default admin bootstrap quota from system config
+- ✅ **Configurable Figma Cooldown** - Manage token cooldown window in seconds from admin system config
 
 ## ✨ Features
 
 | Category | Features |
 |----------|----------|
-| **🎯 Comparison** | Color analysis, Typography, Layout & spacing, Dimensions, Pixel-perfect visual diff |
+| **🎯 Comparison** | Color analysis, Typography, Layout & spacing, Dimensions, Pixel-perfect visual diff, Figma image upload mode, Website image upload mode, Selector-based component screenshot mode, Login script injection for authenticated pages |
 | **🚀 Architecture** | FastAPI backend, React + TailwindCSS frontend, PostgreSQL + SQLAlchemy, Docker support |
-| **📊 Reports** | JSON, HTML, PDF exports, Interactive slider comparison |
+| **📊 Reports** | JSON, HTML, PDF exports, CSV download of found issues, Interactive slider comparison |
 | **🔐 Security** | JWT auth, Email OTP verification, Password reset, Figma OAuth |
 
 ## 💻 System Requirements
@@ -66,14 +71,16 @@ The fastest way to get started:
 git clone <your-repo-url> figma-website-diff
 cd figma-website-diff
 
-# Start all services (PostgreSQL, Backend, Frontend)
+# Start all services (PostgreSQL, Backend, Frontend, Admin Panel)
 docker-compose up -d
 
 # View logs
 docker-compose logs -f
 ```
 
-**Access the app at:** http://localhost:5173
+**Access the apps at:**
+- Main app: http://localhost:5173
+- Admin panel: http://localhost:4173
 
 ### Manual Setup (macOS/Linux)
 
@@ -100,9 +107,15 @@ python -m uvicorn app.main:app --reload --port 8000 &
 # Frontend (new terminal)
 cd ../frontend
 npm install && npm run dev
+
+# Admin Panel (new terminal)
+cd ../admin-panel
+npm install && npm run dev
 ```
 
-**Access the app at:** http://localhost:5173
+**Access the apps at:**
+- Main app: http://localhost:5173
+- Admin panel: http://localhost:4173
 
 ---
 
@@ -308,7 +321,7 @@ DEBUG=True
 # API SETTINGS
 # ===========================================
 API_V1_PREFIX=/api/v1
-CORS_ORIGINS=["http://localhost:3000","http://localhost:5173"]
+CORS_ORIGINS=["http://localhost:3000","http://localhost:5173","http://localhost:4173"]
 
 # Frontend URL (for OAuth redirects)
 FRONTEND_URL=http://localhost:5173
@@ -331,6 +344,9 @@ FIGMA_DEFAULT_SCALE=2
 FIGMA_CLIENT_ID=your_client_id_here
 FIGMA_CLIENT_SECRET=your_client_secret_here
 FIGMA_REDIRECT_URI=http://localhost:8000/api/v1/oauth/callback
+
+# Figma uncached/force-refresh cooldown seed default (seconds)
+FIGMA_REQUEST_COOLDOWN_SECONDS=120
 
 # ===========================================
 # WEBSITE CAPTURE (Playwright)
@@ -362,6 +378,7 @@ SMTP_USER=your-email@gmail.com
 SMTP_PASSWORD=your-app-password
 SENDER_EMAIL=your-email@gmail.com
 SENDER_NAME=Pixel Perfect UI
+
 ```
 
 ### Figma OAuth Setup
@@ -402,6 +419,18 @@ SENDER_NAME=Pixel Perfect UI
 
 **Option B: Personal Access Token**
 - Go to [Figma Settings](https://www.figma.com/settings)
+
+### 3. Advanced Comparison Inputs
+
+- **Figma input modes**: URL + token, or uploaded design image
+- **Website input modes**: URL capture, or uploaded website screenshot
+- **Authenticated page support**: provide a Playwright login script (`login_script`) to run before capture
+- **Selector mode**: capture a specific component using `screenshot_mode=component` and `component_selector`
+
+### 4. Export Options
+
+- Download HTML/PDF reports
+- Download CSV of issues found directly from the report UI
 - Generate a Personal Access Token
 - Paste it in the comparison form
 
@@ -414,6 +443,7 @@ SENDER_NAME=Pixel Perfect UI
 ### 4. Export Reports
 - **HTML Report**: View in browser
 - **PDF Report**: Download for sharing
+- **CSV Report**: Download issue list for spreadsheet/QA workflows
 
 ---
 
@@ -424,6 +454,8 @@ SENDER_NAME=Pixel Perfect UI
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `POST` | `/api/v1/compare` | Start a comparison job |
+| `POST` | `/api/v1/compare/cooldown-status` | Get real-time cooldown status for current Figma request |
+| `POST` | `/api/v1/upload/image` | Upload image for Figma/website upload modes |
 | `GET` | `/api/v1/report/{job_id}` | Get comparison report |
 | `GET` | `/api/v1/progress/{job_id}` | Get job progress |
 | `GET` | `/api/v1/jobs` | List all jobs |
@@ -432,6 +464,8 @@ SENDER_NAME=Pixel Perfect UI
 | `POST` | `/api/v1/auth/login` | User login |
 | `POST` | `/api/v1/auth/signup/request-otp` | Request signup OTP |
 | `GET` | `/api/v1/oauth/authorize` | Start Figma OAuth |
+| `GET` | `/api/v1/admin/config` | Get admin-editable runtime settings |
+| `PUT` | `/api/v1/admin/config` | Update admin-editable runtime settings |
 
 ### API Example
 

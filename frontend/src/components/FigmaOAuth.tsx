@@ -98,7 +98,7 @@ export default function FigmaOAuth({ onTokenChange }: FigmaOAuthProps) {
           <AlertCircle className="w-5 h-5 text-yellow-600 mt-0.5" />
           <div>
             <h4 className="font-medium text-yellow-800">OAuth Not Configured</h4>
-            <p className="text-sm text-yellow-700 mt-1">
+            <p className="text-xs text-yellow-700 mt-1">
               To use OAuth (recommended for higher rate limits), set these environment variables:
             </p>
             <ul className="text-sm text-yellow-700 mt-2 list-disc list-inside">
@@ -147,13 +147,15 @@ export default function FigmaOAuth({ onTokenChange }: FigmaOAuthProps) {
   }
 
   return (
-    <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <AlertCircle className="w-5 h-5 text-blue-600" />
+    <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
           <div>
-            <h4 className="font-medium text-blue-800">Connect with Figma OAuth</h4>
-            <p className="text-sm text-blue-700">
+            <h4 className="text-sm font-semibold text-blue-800 leading-5 inline-flex items-center gap-1.5">
+              <AlertCircle className="w-4 h-4 text-blue-600 shrink-0" />
+              <span>Connect with Figma OAuth</span>
+            </h4>
+            <p className="text-xs text-blue-700 leading-5">
               Get higher rate limits by connecting with OAuth instead of personal token
             </p>
           </div>
@@ -161,12 +163,12 @@ export default function FigmaOAuth({ onTokenChange }: FigmaOAuthProps) {
         <button
           onClick={handleConnect}
           disabled={connecting}
-          className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white text-sm font-semibold rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50"
         >
           {connecting ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
           ) : (
-            <LogIn className="w-4 h-4" />
+            <LogIn className="w-3.5 h-3.5" />
           )}
           Connect Figma
         </button>

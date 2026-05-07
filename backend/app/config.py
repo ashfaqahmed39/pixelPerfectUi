@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     CORS_ORIGINS: List[str] = [
         "http://localhost:3000",
         "http://localhost:5173",
+        "http://localhost:4173",
         "http://127.0.0.1:3000",
         "http://127.0.0.1:5173",
         "https://pixelperfectui.io",
@@ -58,12 +59,19 @@ class Settings(BaseSettings):
     COLOR_TOLERANCE: int = 5  # Delta E tolerance
     SPACING_TOLERANCE: int = 2  # Pixels
     PIXEL_DIFF_THRESHOLD: float = 0.95  # SSIM threshold
+    VISUAL_DIFF_MAX_HEIGHT: int = 2000  # Preview artifact cap (downscale only)
     
     # Database (PostgreSQL)
     DATABASE_URL: str = "postgresql://postgres:postgres@localhost:5432/pixel_perfect_ui"
     
     # Environment (development/production)
     ENVIRONMENT: str = "development"
+
+    # Default admin bootstrap
+    ADMIN_EMAIL: Optional[str] = None
+    ADMIN_PASSWORD: Optional[str] = None
+    ADMIN_FULL_NAME: str = "System Administrator"
+    ADMIN_COMPARISON_LIMIT: int = 1000
     
     # AWS S3 Configuration (for production profile image storage)
     AWS_ACCESS_KEY_ID: Optional[str] = None
@@ -76,18 +84,6 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_ID: Optional[str] = None
     GOOGLE_CLIENT_SECRET: Optional[str] = None
     GOOGLE_REDIRECT_URI: str = "http://localhost:8000/api/v1/auth/google/callback"
-
-    # AI report formatting
-    REPORT_FORMATTER_PROVIDER: str = "gemini"
-    GEMINI_MODEL: str = "gemini-1.5-flash"
-    GEMINI_MODELS: Optional[str] = None
-    GEMINI_API_VERSIONS: Optional[str] = None
-    GEMINI_TIMEOUT_SECONDS: int = 20
-    GEMINI_API_KEY_1: Optional[str] = None
-    GEMINI_API_KEY_2: Optional[str] = None
-    GEMINI_API_KEY_3: Optional[str] = None
-    GEMINI_API_KEYS: Optional[str] = None
-
 
 @lru_cache()
 def get_settings() -> Settings:

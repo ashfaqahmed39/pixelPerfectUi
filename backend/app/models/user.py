@@ -1,7 +1,7 @@
-"""User schemas for authentication."""
+"""User schemas for authentication and admin management."""
 
 from pydantic import BaseModel, EmailStr, Field
-from typing import Optional
+from typing import Optional, Literal, List
 from datetime import datetime
 
 
@@ -25,8 +25,12 @@ class UserLogin(BaseModel):
 class UserResponse(UserBase):
     """Schema for user response (no password)."""
     id: str
+    role: Literal["admin", "user"] = "user"
     is_active: bool = True
     comparison_count: int = 0
+    comparison_limit: int = 100
+    comparison_used: int = 0
+    remaining_comparisons: int = 100
     profile_image: Optional[str] = None
     created_at: Optional[datetime] = None
 
@@ -95,3 +99,57 @@ class ResetPasswordRequest(BaseModel):
     email: EmailStr
     token: str
     new_password: str = Field(..., min_length=6)
+
+
+class AdminUserCreateRequest(UserBase):
+    """Admin request schema for creating users."""
+    password: str = Field(..., min_length=6)
+    role: Literal["admin", "user"] = "user"
+    is_active: bool = True
+    comparison_limit: int = Field(100, ge=0)
+
+
+class AdminUserUpdateRequest(BaseModel):
+    """Admin request schema for updating user fields."""
+    full_name: Optional[str] = None
+    role: Optional[Literal["admin", "user"]] = None
+    is_active: Optional[bool] = None
+    comparison_limit: Optional[int] = Field(None, ge=0)
+    comparison_used: Optional[int] = Field(None, ge=0)
+
+
+class AdminUserPasswordUpdateRequest(BaseModel):
+    """Admin request schema for resetting user password."""
+    new_password: str = Field(..., min_length=6)
+
+
+class AdminUserStatusUpdateRequest(BaseModel):
+    """Admin request schema for user activation toggles."""
+    is_active: bool
+
+
+class AdminComparisonLimitUpdateRequest(BaseModel):
+    """Admin request schema for comparison limit updates."""
+    comparison_limit: int = Field(..., ge=0)
+
+
+class AdminUserListResponse(BaseModel):
+    """Admin response schema for paginated user list."""
+    items: List[UserResponse]
+    total: int
+
+
+class AdminSystemConfigResponse(BaseModel):
+    """Admin response schema for editable system config values."""
+    free_comparisons_for_new_user: int = Field(..., ge=0)
+    admin_comparison_limit: int = Field(..., ge=0)
+    figma_request_cooldown_seconds: int = Field(..., ge=0)
+    max_issue_previews: int = Field(..., ge=1)
+
+
+class AdminSystemConfigUpdateRequest(BaseModel):
+    """Admin request schema for updating system config values."""
+    free_comparisons_for_new_user: int = Field(..., ge=0)
+    admin_comparison_limit: int = Field(..., ge=0)
+    figma_request_cooldown_seconds: int = Field(..., ge=0)
+    max_issue_previews: int = Field(..., ge=1)

@@ -2,6 +2,10 @@
 
 This document provides step-by-step instructions for configuring profile image storage with AWS S3 in production.
 
+> Admin panel note: the dedicated `admin-panel/` app currently focuses on user/account administration and does not upload profile images directly, but backend S3 configuration remains shared across all frontends.
+
+> Comparison upload note: comparison image uploads (Figma/website upload modes) are stored under backend uploads paths (`uploads/images/`) and are separate from profile image storage.
+
 ## Overview
 
 The application supports two storage modes for profile images:
@@ -100,6 +104,7 @@ AWS_S3_BUCKET=pixelperfectui-profile-images
 
 # Optional: CloudFront or custom domain
 # AWS_S3_CUSTOM_DOMAIN=cdn.yourdomain.com
+
 ```
 
 ### Environment Variables Reference

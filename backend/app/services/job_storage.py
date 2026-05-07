@@ -2,6 +2,7 @@
 
 import json
 import logging
+import threading
 from typing import Dict, Optional, Any, Mapping
 from datetime import datetime, timedelta
 
@@ -24,6 +25,9 @@ class JobStorage:
     def __init__(self):
         self._in_memory_progress: Dict[str, dict] = {}  # Fast in-memory cache for progress
         self._in_memory_results: Dict[str, dict] = {}   # Fast in-memory cache for results
+        self._cancelled_jobs: set[str] = set()
+        self._cancel_refund_claimed_jobs: set[str] = set()
+        self._cancel_refund_lock = threading.Lock()
         logger.info("JobStorage initialized with PostgreSQL backend")
     
     def _get_db(self):
@@ -197,8 +201,19 @@ class JobStorage:
         """Get job result."""
         # First check in-memory cache
         data = self._in_memory_results.get(job_id)
-        
-        if data is None:
+
+        # If visual enrichment is in progress, refresh from DB on every read.
+        # This prevents stale in-memory cache from keeping visual_status="processing" forever
+        # when another worker/thread has already written the completed report.
+        should_refresh_from_db = bool(
+            isinstance(data, dict)
+            and (
+                data.get("visual_processing") is True
+                or str(data.get("visual_status") or "").lower() == "processing"
+            )
+        )
+
+        if data is None or should_refresh_from_db:
             # Fall back to database
             try:
                 db = self._get_db()
@@ -250,6 +265,9 @@ class JobStorage:
         # Remove from in-memory cache
         self._in_memory_progress.pop(job_id, None)
         self._in_memory_results.pop(job_id, None)
+        self._cancelled_jobs.discard(job_id)
+        with self._cancel_refund_lock:
+            self._cancel_refund_claimed_jobs.discard(job_id)
         
         # Remove from database
         try:
@@ -261,6 +279,29 @@ class JobStorage:
                 db.close()
         except Exception as e:
             logger.error(f"Database error deleting job: {e}")
+
+    def cancel_job(self, job_id: str, message: str = "Comparison stopped by user"):
+        """Mark a job as cancelled so workers can stop further processing."""
+        self._cancelled_jobs.add(job_id)
+        self.set_progress(job_id, ProgressUpdate(
+            job_id=job_id,
+            status="cancelled",
+            progress=0,
+            message=message,
+            current_step="cancelled",
+        ))
+
+    def is_cancelled(self, job_id: str) -> bool:
+        """Check whether a job has been cancelled by user."""
+        return job_id in self._cancelled_jobs
+
+    def claim_cancel_refund(self, job_id: str) -> bool:
+        """Allow cancellation refund exactly once per job."""
+        with self._cancel_refund_lock:
+            if job_id in self._cancel_refund_claimed_jobs:
+                return False
+            self._cancel_refund_claimed_jobs.add(job_id)
+            return True
     
     # ============ Utility Methods ============
     

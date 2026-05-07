@@ -1,7 +1,7 @@
 """Website analysis service using Playwright."""
 
 from playwright.async_api import async_playwright, Browser, Page
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Callable, Awaitable
 from pathlib import Path
 from urllib.parse import urlparse, urlunparse
 import asyncio
@@ -12,6 +12,7 @@ import re
 from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
+PROJECT_ROOT = Path(os.environ.get("PROJECT_ROOT", Path.cwd())).resolve()
 
 
 def convert_localhost_url(url: str) -> tuple[str, dict]:
@@ -170,12 +171,59 @@ class WebsiteAnalyzer:
                 logger.error(f"Error executing raw Playwright command '{line}' at line {idx}: {exc}")
                 raise
 
-        # take debug screenshot in project root after script runs
-        # debug_path = Path.cwd() / "after scriptss.png"
+        await page.wait_for_timeout(2000)
+        logger.info("Waited 2000 ms after raw login script execution")
+
+        # Use the repository root instead of process cwd, which may point at /app in Docker.
+        # debug_path = PROJECT_ROOT / "after scriptss1.png"
         # await page.screenshot(path=str(debug_path), full_page=True)
         # logger.info(f"Debug screenshot after raw script saved: {debug_path}")
 
         logger.info("Exiting _execute_login_script")
+
+    def _normalize_url_for_navigation_decision(self, value: str) -> str:
+        try:
+            parsed = urlparse(str(value or "").strip())
+        except Exception:
+            return str(value or "").strip().rstrip("/")
+        path = parsed.path.rstrip("/") or "/"
+        return urlunparse((parsed.scheme, parsed.netloc, path, parsed.params, parsed.query, ""))
+
+    async def _prepare_page_state(
+        self,
+        page: Page,
+        url: str,
+        login_script: Optional[str] = None,
+        wait_for_selector: Optional[str] = None,
+        dismiss_cookies: bool = True,
+    ) -> None:
+        await page.goto(url, wait_until="networkidle", timeout=self.timeout)
+
+        normalized_login_script = (login_script or "").strip()
+        if normalized_login_script:
+            logger.info("Login script provided; executing before analysis extraction.")
+            before_login_url = page.url
+            await self._execute_login_script(page, normalized_login_script)
+            await self._wait_for_spa_hydration(page)
+
+            after_login_url = page.url
+            if self._normalize_url_for_navigation_decision(after_login_url) == self._normalize_url_for_navigation_decision(before_login_url):
+                logger.info("Login script did not change URL; reopening target URL in authenticated context.")
+                await page.goto(url, wait_until="networkidle", timeout=self.timeout)
+            else:
+                logger.info("Login script changed URL to %s; keeping current post-login page state.", after_login_url)
+        else:
+            logger.info("No login script provided; extracting default page state.")
+
+        await self._wait_for_spa_hydration(page)
+        if wait_for_selector:
+            await page.wait_for_selector(wait_for_selector, timeout=self.timeout)
+        await self._wait_for_dom_stable(page)
+
+        if dismiss_cookies:
+            await self._dismiss_cookie_banners(page)
+
+        await page.wait_for_timeout(250)
 
     def _build_component_selector_candidates(self, raw_selector: str) -> List[str]:
         """
@@ -768,7 +816,7 @@ class WebsiteAnalyzer:
             return []
         return [s.strip() for s in selectors if isinstance(s, str) and s.strip()]
     
-    async def capture_screenshot(self, url: str, output_path: str, 
+    async def capture_screenshot(self, url: str, output_path: str,
                                  viewport: Optional[Dict] = None,
                                  wait_for_selector: Optional[str] = None,
                                  full_page: bool = True,
@@ -777,7 +825,8 @@ class WebsiteAnalyzer:
                                  dismiss_cookies: bool = True,
                                  login_script: Optional[str] = None,
                                  screenshot_mode: str = "fullpage",
-                                 component_selector: Optional[str] = None) -> str:
+                                 component_selector: Optional[str] = None,
+                                 selector_resolution_callback: Optional[Callable[[List[str]], Awaitable[Optional[str]]]] = None) -> Dict[str, Any]:
         """
         Capture screenshot of a webpage with full content loading.
         
@@ -792,7 +841,7 @@ class WebsiteAnalyzer:
             dismiss_cookies: Attempt to dismiss cookie consent banners
             
         Returns:
-            Path to saved screenshot
+            Screenshot capture metadata including path and coordinate context
         """
         # Convert localhost URLs for Docker container access
         url, extra_headers = convert_localhost_url(url)
@@ -810,33 +859,13 @@ class WebsiteAnalyzer:
             await page.set_extra_http_headers(extra_headers)
         
         try:
-            # Navigate to URL and wait for initial load
-            await page.goto(url, wait_until="networkidle", timeout=self.timeout)
-            
-            # Execute login script only when it has meaningful content.
-            normalized_login_script = (login_script or "").strip()
-            if normalized_login_script:
-                logger.info("Login script provided for capture; executing login flow before screenshot.")
-                await self._execute_login_script(page, normalized_login_script)
-
-                # Re-open the target page after login (to capture authenticated state)
-                await page.goto(url, wait_until="networkidle", timeout=self.timeout)
-            else:
-                logger.info("No login script provided for capture; skipping login flow.")
-
-            # Wait for client-side frameworks to hydrate/render (React, Vue, Next.js, etc.)
-            await self._wait_for_spa_hydration(page)
-            
-            # Wait for specific selector if provided
-            if wait_for_selector:
-                await page.wait_for_selector(wait_for_selector, timeout=self.timeout)
-            
-            # Wait for DOM content to be fully painted
-            await self._wait_for_dom_stable(page)
-            
-            # Dismiss cookie consent banners if present
-            if dismiss_cookies:
-                await self._dismiss_cookie_banners(page)
+            await self._prepare_page_state(
+                page,
+                url,
+                login_script=login_script,
+                wait_for_selector=wait_for_selector,
+                dismiss_cookies=dismiss_cookies,
+            )
             
             # Scroll through the page to trigger lazy loading (only for full page captures)
             # For viewport-only captures, we still do a quick scroll to trigger any above-fold lazy content
@@ -863,8 +892,79 @@ class WebsiteAnalyzer:
             # Final wait for any remaining renders
             await page.wait_for_timeout(1000)
 
+            page_metrics = await page.evaluate("""
+                () => ({
+                    viewport_width: window.innerWidth || 0,
+                    viewport_height: window.innerHeight || 0,
+                    page_width: Math.max(
+                        document.documentElement?.scrollWidth || 0,
+                        document.body?.scrollWidth || 0,
+                        document.documentElement?.clientWidth || 0,
+                        window.innerWidth || 0
+                    ),
+                    page_height: Math.max(
+                        document.documentElement?.scrollHeight || 0,
+                        document.body?.scrollHeight || 0,
+                        document.documentElement?.clientHeight || 0,
+                        window.innerHeight || 0
+                    ),
+                    scroll_x: window.scrollX || 0,
+                    scroll_y: window.scrollY || 0,
+                    device_pixel_ratio: window.devicePixelRatio || 1
+                })
+            """)
+
             # Component-based screenshot mode
             if screenshot_mode == "component":
+                async def _resolve_user_selected_option(options: List[str]) -> Optional[str]:
+                    if not selector_resolution_callback:
+                        return None
+                    deduped_options = list(dict.fromkeys(opt.strip() for opt in options if opt and opt.strip()))
+                    if not deduped_options:
+                        return None
+
+                    try:
+                        selected = await selector_resolution_callback(deduped_options)
+                    except Exception:
+                        logger.exception("Selector resolution callback failed")
+                        return None
+
+                    normalized = (selected or "").strip()
+                    if not normalized:
+                        return None
+                    if normalized not in deduped_options:
+                        return None
+                    return normalized
+
+                async def _resolve_visible_element(candidate_selector: str) -> Optional[Any]:
+                    try:
+                        locator = page.locator(candidate_selector)
+                        count = await locator.count()
+                    except Exception:
+                        return None
+                    if count <= 0:
+                        return None
+
+                    max_scan = min(count, 80)
+                    for idx in range(max_scan):
+                        current = locator.nth(idx)
+                        try:
+                            if not await current.is_visible():
+                                continue
+                        except Exception:
+                            continue
+
+                        try:
+                            await current.scroll_into_view_if_needed(timeout=3000)
+                        except Exception:
+                            pass
+
+                        await page.wait_for_timeout(40)
+                        box = await current.bounding_box()
+                        if box and box.get("width", 0) > 0 and box.get("height", 0) > 0:
+                            return current
+                    return None
+
                 selector_input = (component_selector or "").strip()
                 if not selector_input:
                     raise ValueError("Component selector is required when screenshot mode is 'component'.")
@@ -876,13 +976,16 @@ class WebsiteAnalyzer:
                 element = None
                 resolved_selector = None
                 ambiguous_options: List[str] = []
+                candidate_wait_ms = min(self.timeout, 1200)
+                max_visible_scan = 30
+                visibility_settle_ms = 15
 
                 for candidate in selector_candidates:
                     try:
                         # Use attached instead of visible so we can still diagnose hidden/template matches.
                         await page.wait_for_selector(
                             candidate,
-                            timeout=min(self.timeout, 3000),
+                            timeout=candidate_wait_ms,
                             state="attached"
                         )
                         locator = page.locator(candidate)
@@ -892,7 +995,7 @@ class WebsiteAnalyzer:
 
                         # Some pages render hidden/template duplicates first in DOM.
                         # Scan a small prefix and pick the first element with a real box.
-                        max_scan = min(count, 80)
+                        max_scan = min(count, max_visible_scan)
                         visible_matches: List[tuple[Any, int]] = []
                         await self._trigger_viewport_lazy_content(page)
                         for idx in range(max_scan):
@@ -909,7 +1012,7 @@ class WebsiteAnalyzer:
                                 # If scrolling fails, still try bbox check below.
                                 pass
 
-                            await page.wait_for_timeout(40)
+                            await page.wait_for_timeout(visibility_settle_ms)
                             box = await current.bounding_box()
                             if box and box.get("width", 0) > 0 and box.get("height", 0) > 0:
                                 visible_matches.append((current, idx))
@@ -925,8 +1028,28 @@ class WebsiteAnalyzer:
                                 option = await self._derive_disambiguated_selector(page, match, candidate, idx)
                                 if option:
                                     ambiguous_options.append(option)
+                            # We already have actionable selector options; avoid scanning
+                            # more candidates to keep response time low.
+                            break
                     except Exception:
                         continue
+
+                if not element:
+                    if ambiguous_options:
+                        deduped_options = list(dict.fromkeys(opt.strip() for opt in ambiguous_options if opt and opt.strip()))
+                        resolved_by_user = await _resolve_user_selected_option(deduped_options[:8])
+                        if resolved_by_user:
+                            resolved_element = await _resolve_visible_element(resolved_by_user)
+                            if resolved_element:
+                                element = resolved_element
+                                resolved_selector = resolved_by_user
+
+                        if not element:
+                            options_json = json.dumps(deduped_options[:8])
+                            raise ValueError(
+                                "Component selector matched multiple visible elements. "
+                                f"Please choose one selector and retry. SELECTOR_OPTIONS_JSON={options_json}"
+                            )
 
                 if not element:
                     fuzzy_options = await self._find_fuzzy_component_options(page, selector_input)
@@ -944,21 +1067,20 @@ class WebsiteAnalyzer:
                                     element = fallback
                                     resolved_selector = fuzzy_options[0]
                         else:
-                            options_json = json.dumps(fuzzy_options[:8])
-                            raise ValueError(
-                                "Component selector matched multiple visible elements. "
-                                f"Please choose one selector and retry. SELECTOR_OPTIONS_JSON={options_json}"
-                            )
+                            resolved_by_user = await _resolve_user_selected_option(fuzzy_options[:8])
+                            if resolved_by_user:
+                                resolved_element = await _resolve_visible_element(resolved_by_user)
+                                if resolved_element:
+                                    element = resolved_element
+                                    resolved_selector = resolved_by_user
+                            if not element:
+                                options_json = json.dumps(fuzzy_options[:8])
+                                raise ValueError(
+                                    "Component selector matched multiple visible elements. "
+                                    f"Please choose one selector and retry. SELECTOR_OPTIONS_JSON={options_json}"
+                                )
 
                 if not element:
-                    if ambiguous_options:
-                        deduped_options = list(dict.fromkeys(opt.strip() for opt in ambiguous_options if opt and opt.strip()))
-                        options_json = json.dumps(deduped_options[:8])
-                        raise ValueError(
-                            "Component selector matched multiple visible elements. "
-                            f"Please choose one selector and retry. SELECTOR_OPTIONS_JSON={options_json}"
-                        )
-
                     generic_options = await self._collect_generic_component_options(page, limit=8)
                     if generic_options:
                         options_json = json.dumps(generic_options[:8])
@@ -973,15 +1095,32 @@ class WebsiteAnalyzer:
                         f"Tried: {tried}"
                     )
 
+                component_box = await element.bounding_box()
                 await element.screenshot(path=output_path, scale="device")
                 logger.info(f"Component screenshot saved: {output_path} (resolved selector: {resolved_selector})")
-                return output_path
+                return {
+                    "path": output_path,
+                    "capture_dpr": capture_dpr,
+                    "mode": "component",
+                    "full_page": False,
+                    "component_selector": resolved_selector,
+                    "component_box_css": component_box,
+                    "page_metrics": page_metrics,
+                }
 
             # Default full-page screenshot mode
             await page.screenshot(path=output_path, full_page=full_page, scale="device")
             
             logger.info(f"Screenshot saved: {output_path}")
-            return output_path
+            return {
+                "path": output_path,
+                "capture_dpr": capture_dpr,
+                "mode": "fullpage" if full_page else "viewport",
+                "full_page": full_page,
+                "component_selector": None,
+                "component_box_css": None,
+                "page_metrics": page_metrics,
+            }
             
         finally:
             await page.close()
@@ -1669,8 +1808,13 @@ class WebsiteAnalyzer:
             logger.warning(f"Wait for animations failed: {e}")
             await page.wait_for_timeout(500)
     
-    async def extract_dom_structure(self, url: str, 
-                                    viewport: Optional[Dict] = None) -> Dict:
+    async def extract_dom_structure(
+        self,
+        url: str,
+        viewport: Optional[Dict] = None,
+        login_script: Optional[str] = None,
+        wait_for_selector: Optional[str] = None,
+    ) -> Dict:
         """
         Extract DOM structure and computed styles.
         
@@ -1693,8 +1837,13 @@ class WebsiteAnalyzer:
             await page.set_extra_http_headers(extra_headers)
         
         try:
-            await page.goto(url, wait_until="networkidle", timeout=self.timeout)
-            await page.wait_for_timeout(1000)
+            await self._prepare_page_state(
+                page,
+                url,
+                login_script=login_script,
+                wait_for_selector=wait_for_selector,
+                dismiss_cookies=True,
+            )
             
             # Extract complete DOM with computed styles
             dom_data = await page.evaluate("""
@@ -1710,6 +1859,8 @@ class WebsiteAnalyzer:
                         return {
                             tagName: element.tagName.toLowerCase(),
                             id: element.id || null,
+                            ariaLabel: element.getAttribute('aria-label') || null,
+                            title: element.getAttribute('title') || null,
                             classes: Array.from(element.classList),
                             bounds: {
                                 x: rect.x,
@@ -1720,6 +1871,10 @@ class WebsiteAnalyzer:
                             styles: {
                                 color: computedStyle.color,
                                 backgroundColor: computedStyle.backgroundColor,
+                                backgroundImage: computedStyle.backgroundImage,
+                                boxShadow: computedStyle.boxShadow,
+                                fill: computedStyle.fill,
+                                stroke: computedStyle.stroke,
                                 fontSize: computedStyle.fontSize,
                                 fontFamily: computedStyle.fontFamily,
                                 fontWeight: computedStyle.fontWeight,
@@ -1764,7 +1919,13 @@ class WebsiteAnalyzer:
         finally:
             await page.close()
     
-    async def extract_colors(self, url: str, viewport: Optional[Dict] = None) -> List[str]:
+    async def extract_colors(
+        self,
+        url: str,
+        viewport: Optional[Dict] = None,
+        login_script: Optional[str] = None,
+        wait_for_selector: Optional[str] = None,
+    ) -> List[str]:
         """
         Extract all colors used on the page.
         
@@ -1787,7 +1948,13 @@ class WebsiteAnalyzer:
             await page.set_extra_http_headers(extra_headers)
         
         try:
-            await page.goto(url, wait_until="networkidle", timeout=self.timeout)
+            await self._prepare_page_state(
+                page,
+                url,
+                login_script=login_script,
+                wait_for_selector=wait_for_selector,
+                dismiss_cookies=True,
+            )
             
             colors = await page.evaluate("""
                 () => {
@@ -1835,7 +2002,13 @@ class WebsiteAnalyzer:
         finally:
             await page.close()
     
-    async def extract_colors_with_elements(self, url: str, viewport: Optional[Dict] = None) -> List[Dict]:
+    async def extract_colors_with_elements(
+        self,
+        url: str,
+        viewport: Optional[Dict] = None,
+        login_script: Optional[str] = None,
+        wait_for_selector: Optional[str] = None,
+    ) -> List[Dict]:
         """
         Extract all colors with their element information.
         
@@ -1858,7 +2031,13 @@ class WebsiteAnalyzer:
             await page.set_extra_http_headers(extra_headers)
         
         try:
-            await page.goto(url, wait_until="networkidle", timeout=self.timeout)
+            await self._prepare_page_state(
+                page,
+                url,
+                login_script=login_script,
+                wait_for_selector=wait_for_selector,
+                dismiss_cookies=True,
+            )
             
             color_elements = await page.evaluate("""
                 () => {
@@ -1993,7 +2172,13 @@ class WebsiteAnalyzer:
         finally:
             await page.close()
     
-    async def extract_fonts(self, url: str, viewport: Optional[Dict] = None) -> List[Dict]:
+    async def extract_fonts(
+        self,
+        url: str,
+        viewport: Optional[Dict] = None,
+        login_script: Optional[str] = None,
+        wait_for_selector: Optional[str] = None,
+    ) -> List[Dict]:
         """
         Extract all fonts used on the page.
         
@@ -2016,7 +2201,13 @@ class WebsiteAnalyzer:
             await page.set_extra_http_headers(extra_headers)
         
         try:
-            await page.goto(url, wait_until="networkidle", timeout=self.timeout)
+            await self._prepare_page_state(
+                page,
+                url,
+                login_script=login_script,
+                wait_for_selector=wait_for_selector,
+                dismiss_cookies=True,
+            )
             
             fonts = await page.evaluate("""
                 () => {
@@ -2094,13 +2285,14 @@ class WebsiteAnalyzer:
         finally:
             await page.close()
     
-    async def analyze_website(self, url: str, 
+    async def analyze_website(self, url: str,
                              output_dir: Path,
                              viewport: Optional[Dict] = None,
                              wait_for_selector: Optional[str] = None,
                              login_script: Optional[str] = None,
                              screenshot_mode: str = "fullpage",
-                             component_selector: Optional[str] = None) -> Dict:
+                             component_selector: Optional[str] = None,
+                             selector_resolution_callback: Optional[Callable[[List[str]], Awaitable[Optional[str]]]] = None) -> Dict:
         """
         Complete website analysis pipeline.
         
@@ -2123,7 +2315,7 @@ class WebsiteAnalyzer:
         # Capture screenshot with full page to get all scrollable content
         # The viewport width is used for responsive layout, full_page captures the entire height
         screenshot_path = output_dir / "website_screenshot.png"
-        await self.capture_screenshot(
+        capture_result = await self.capture_screenshot(
             url, 
             str(screenshot_path), 
             viewport=viewport,
@@ -2132,26 +2324,54 @@ class WebsiteAnalyzer:
             scroll_to_load=screenshot_mode != "component",
             login_script=login_script,
             screenshot_mode=screenshot_mode,
-            component_selector=component_selector
+            component_selector=component_selector,
+            selector_resolution_callback=selector_resolution_callback,
         )
+
+        screenshot_metadata: Dict[str, Any] = {}
+        if isinstance(capture_result, dict):
+            screenshot_metadata = capture_result
+        else:
+            screenshot_metadata = {"path": str(capture_result)}
         
-        # Extract DOM structure
-        dom_structure = await self.extract_dom_structure(url, viewport=viewport)
-        
-        # Extract colors
-        colors = await self.extract_colors(url, viewport=viewport)
-        
-        # Extract colors with element info for detailed comparison
-        colors_with_elements = await self.extract_colors_with_elements(url, viewport=viewport)
-        
-        # Extract fonts
-        fonts = await self.extract_fonts(url, viewport=viewport)
+        extraction_start = asyncio.get_event_loop().time()
+        dom_structure, colors, colors_with_elements, fonts = await asyncio.gather(
+            self.extract_dom_structure(
+                url,
+                viewport=viewport,
+                login_script=login_script,
+                wait_for_selector=wait_for_selector,
+            ),
+            self.extract_colors(
+                url,
+                viewport=viewport,
+                login_script=login_script,
+                wait_for_selector=wait_for_selector,
+            ),
+            self.extract_colors_with_elements(
+                url,
+                viewport=viewport,
+                login_script=login_script,
+                wait_for_selector=wait_for_selector,
+            ),
+            self.extract_fonts(
+                url,
+                viewport=viewport,
+                login_script=login_script,
+                wait_for_selector=wait_for_selector,
+            ),
+        )
+        logger.info(
+            "WebsiteTiming stage=post_capture_extraction_parallel elapsed_ms=%d",
+            int((asyncio.get_event_loop().time() - extraction_start) * 1000),
+        )
         
         # Save analysis data
         analysis_data = {
             "url": url,
             "viewport": viewport,
             "screenshot": str(screenshot_path),
+            "screenshot_metadata": screenshot_metadata,
             "dom_structure": dom_structure,
             "colors": colors,
             "colors_with_elements": colors_with_elements,
@@ -2184,13 +2404,14 @@ class WebsiteAnalyzer:
         return count
 
 
-async def analyze_website_async(url: str, output_dir: Path, 
+async def analyze_website_async(url: str, output_dir: Path,
                                viewport: Optional[Dict] = None,
                                wait_for_selector: Optional[str] = None,
                                timeout: int = 30000,
                                login_script: Optional[str] = None,
                                screenshot_mode: str = "fullpage",
-                               component_selector: Optional[str] = None) -> Dict:
+                               component_selector: Optional[str] = None,
+                               selector_resolution_callback: Optional[Callable[[List[str]], Awaitable[Optional[str]]]] = None) -> Dict:
     """
     Async helper function to analyze a website.
     
@@ -2212,5 +2433,6 @@ async def analyze_website_async(url: str, output_dir: Path,
             wait_for_selector=wait_for_selector,
             login_script=login_script,
             screenshot_mode=screenshot_mode,
-            component_selector=component_selector
+            component_selector=component_selector,
+            selector_resolution_callback=selector_resolution_callback,
         )

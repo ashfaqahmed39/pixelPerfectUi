@@ -523,7 +523,8 @@ async def get_history_stats(
         total_comparisons=stats.get("total_comparisons", 0) or 0,
         avg_match_score=stats.get("avg_match_score", 0.0) or 0.0,
         total_differences_found=stats.get("total_differences_found", 0) or 0,
-        unique_websites=stats.get("unique_websites", 0) or 0
+        unique_websites=stats.get("unique_websites", 0) or 0,
+        figma_upload_files=stats.get("figma_upload_files", 0) or 0
     )
 
 

@@ -5,8 +5,12 @@ interface User {
   id: string
   email: string
   full_name?: string
+  role: 'admin' | 'user'
   is_active: boolean
   comparison_count: number
+  comparison_limit: number
+  comparison_used: number
+  remaining_comparisons: number
   profile_image?: string
   created_at?: string
 }
