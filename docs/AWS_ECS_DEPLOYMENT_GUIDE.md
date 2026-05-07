@@ -1,12 +1,38 @@
 # AWS ECS Deployment Guide - Pixel Perfect UI
 
 Complete step-by-step guide to deploy the full Pixel Perfect UI system on AWS using:
-- **Amazon ECS** (Elastic Container Service) for containerized backend & frontend
+- **Amazon ECS** (Elastic Container Service) for containerized backend, frontend, and admin-panel
 - **Amazon RDS** (PostgreSQL) for database
 - **Amazon S3** for profile image storage
 - **Amazon ECR** (Elastic Container Registry) for Docker images
 - **Application Load Balancer** for traffic routing
 - **Amazon CloudWatch** for logging
+
+## Admin Panel Deployment Addendum
+
+When deploying the dedicated `admin-panel/` app:
+
+1. Create and push an additional ECR image (for admin panel).
+2. Add an ECS task/service for admin panel (port `4173` by default, or host behind ALB path/host routing).
+3. Configure environment variables:
+   - `VITE_API_BASE_URL` (backend API base, e.g. `https://api.yourdomain.com/api/v1`)
+   - `VITE_AUTH_TOKEN_KEY` (e.g. `admin_auth_token`)
+4. Ensure backend `CORS_ORIGINS` includes admin panel origin.
+5. Expose admin panel through a dedicated domain/subdomain (recommended), e.g. `admin.yourdomain.com`.
+
+For Figma uncached/force-refresh cooldown seed default, include:
+
+- `FIGMA_REQUEST_COOLDOWN_SECONDS=120`
+
+This value seeds DB-backed system config on first startup. After deployment,
+admins can change cooldown settings from Admin Panel -> Settings without redeploying.
+
+For advanced comparison features, also verify:
+
+- ALB/nginx routes include `/uploads/*` to backend
+- Uploaded image storage (`uploads/images`) is persisted if required
+- Authenticated capture (login script) is permitted by target site security policies
+- CSV issue download is frontend-generated (no additional backend endpoint required)
 
 ---
 

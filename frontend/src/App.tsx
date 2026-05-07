@@ -11,9 +11,11 @@ import AuthPage from './components/AuthPage'
 import ForgotPasswordPage from './components/ForgotPasswordPage'
 import ResetPasswordPage from './components/ResetPasswordPage'
 import PortfolioLandingPage from './components/PortfolioLandingPage'
+import AdminPanel from './components/AdminPanel'
+import NotFoundPage from './components/NotFoundPage'
 
 type AuthView = 'login' | 'forgot-password' | 'reset-password'
-const HOME_PATH = '/home'
+const HOME_PATH = '/compare'
 const LOGIN_PATH = '/login'
 
 export interface ComparisonResult {
@@ -149,7 +151,7 @@ function MainApp() {
 
   const handleComparisonStart = (result: ComparisonResult, formData: CachedFormData) => {
     setCachedFormData(formData)
-    navigate(`/result/${result.jobId}`, { state: { fromHistory: false } })
+    navigate(`/comparing-steps/${result.jobId}`, { state: { fromHistory: false } })
   }
 
   const handleBack = () => {
@@ -233,10 +235,19 @@ function MainApp() {
             }
           />
           <Route
+            path="/admin"
+            element={user?.role === 'admin' ? <AdminPanel /> : <Navigate to={HOME_PATH} replace />}
+          />
+          <Route
+            path="/comparing-steps/:jobId"
+            element={<ReportRoute onBack={handleBack} cachedFormData={cachedFormData} />}
+          />
+          <Route
             path="/result/:jobId"
             element={<ReportRoute onBack={handleBack} cachedFormData={cachedFormData} />}
           />
-          <Route path="*" element={<Navigate to={HOME_PATH} replace />} />
+          <Route path="/404" element={<NotFoundPage />} />
+          <Route path="*" element={<Navigate to="/404" replace />} />
         </Routes>
       </main>
 

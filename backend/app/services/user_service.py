@@ -1,7 +1,6 @@
 """User service for database operations using SQLAlchemy."""
 
-from typing import Optional, Dict, Any
-from datetime import datetime
+from typing import Optional, Dict, Any, List
 import logging
 
 from sqlalchemy.orm import Session
@@ -33,19 +32,63 @@ class UserService:
     
     # ============ User Operations ============
     
-    def create_user(self, email: str, password_hash: str, full_name: Optional[str] = None) -> Optional[Dict]:
+    def create_user(
+        self,
+        email: str,
+        password_hash: str,
+        full_name: Optional[str] = None,
+        role: str = "user",
+        is_active: bool = True,
+        comparison_limit: int = 100,
+        comparison_used: int = 0,
+    ) -> Optional[Dict]:
         """Create a new user."""
         try:
             db = self._get_db()
             try:
                 repo = UserRepository(db)
-                user = repo.create_user(email, password_hash, full_name)
+                user = repo.create_user(
+                    email,
+                    password_hash,
+                    full_name,
+                    role=role,
+                    is_active=is_active,
+                    comparison_limit=comparison_limit,
+                    comparison_used=comparison_used,
+                )
                 return self._user_to_dict(user)
             finally:
                 db.close()
         except Exception as e:
             logger.error(f"Error creating user: {e}")
             return None
+
+    def list_users(self, limit: int = 100, offset: int = 0) -> List[Dict]:
+        """List users with pagination."""
+        try:
+            db = self._get_db()
+            try:
+                repo = UserRepository(db)
+                users = repo.list_users(limit=limit, offset=offset)
+                return [self._user_to_dict(user) for user in users]
+            finally:
+                db.close()
+        except Exception as e:
+            logger.error(f"Error listing users: {e}")
+            return []
+
+    def count_users(self) -> int:
+        """Get total user count."""
+        try:
+            db = self._get_db()
+            try:
+                repo = UserRepository(db)
+                return repo.total_users()
+            finally:
+                db.close()
+        except Exception as e:
+            logger.error(f"Error counting users: {e}")
+            return 0
     
     def get_user_by_id(self, user_id: str) -> Optional[Dict]:
         """Get user by ID."""
@@ -121,6 +164,32 @@ class UserService:
         except Exception as e:
             logger.error(f"Error incrementing comparison count: {e}")
             return 0
+
+    def consume_comparison_credit(self, user_id: str) -> Dict[str, Any]:
+        """Consume a comparison credit if available."""
+        try:
+            db = self._get_db()
+            try:
+                repo = UserRepository(db)
+                return repo.consume_comparison_credit(user_id)
+            finally:
+                db.close()
+        except Exception as e:
+            logger.error(f"Error consuming comparison credit: {e}")
+            return {"ok": False, "reason": "unknown_error"}
+
+    def refund_comparison_credit(self, user_id: str) -> Dict[str, Any]:
+        """Refund a consumed comparison credit."""
+        try:
+            db = self._get_db()
+            try:
+                repo = UserRepository(db)
+                return repo.refund_comparison_credit(user_id)
+            finally:
+                db.close()
+        except Exception as e:
+            logger.error(f"Error refunding comparison credit: {e}")
+            return {"ok": False, "reason": "unknown_error"}
     
     def _user_to_dict(self, user: User) -> Dict:
         """Convert User model to dictionary."""
@@ -130,8 +199,12 @@ class UserService:
             "id": user.id,
             "email": user.email,
             "full_name": user.full_name,
+            "role": user.role,
             "is_active": user.is_active,
             "comparison_count": user.comparison_count,
+            "comparison_limit": user.comparison_limit,
+            "comparison_used": user.comparison_used,
+            "remaining_comparisons": max((user.comparison_limit or 0) - (user.comparison_used or 0), 0),
             "profile_image": user.profile_image,
             "created_at": user.created_at.isoformat() if user.created_at else None,
             "updated_at": user.updated_at.isoformat() if user.updated_at else None,
@@ -248,8 +321,31 @@ user_service = UserService()
 class UserDB:
     """Backward-compatible wrapper for UserService."""
     
-    def create_user(self, email: str, password_hash: str, full_name: Optional[str] = None) -> Optional[Dict]:
-        return user_service.create_user(email, password_hash, full_name)
+    def create_user(
+        self,
+        email: str,
+        password_hash: str,
+        full_name: Optional[str] = None,
+        role: str = "user",
+        is_active: bool = True,
+        comparison_limit: int = 100,
+        comparison_used: int = 0,
+    ) -> Optional[Dict]:
+        return user_service.create_user(
+            email,
+            password_hash,
+            full_name,
+            role=role,
+            is_active=is_active,
+            comparison_limit=comparison_limit,
+            comparison_used=comparison_used,
+        )
+
+    def list_users(self, limit: int = 100, offset: int = 0) -> List[Dict]:
+        return user_service.list_users(limit, offset)
+
+    def count_users(self) -> int:
+        return user_service.count_users()
     
     def get_user_by_id(self, user_id: str) -> Optional[Dict]:
         return user_service.get_user_by_id(user_id)
@@ -274,6 +370,12 @@ class UserDB:
     
     def increment_comparison_count(self, user_id: str) -> int:
         return user_service.increment_comparison_count(user_id)
+
+    def consume_comparison_credit(self, user_id: str) -> Dict[str, Any]:
+        return user_service.consume_comparison_credit(user_id)
+
+    def refund_comparison_credit(self, user_id: str) -> Dict[str, Any]:
+        return user_service.refund_comparison_credit(user_id)
 
 
 # Global instance for backward compatibility

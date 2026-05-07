@@ -244,7 +244,7 @@ export default function ProfilePage({ onClose }: ProfilePageProps) {
               </div>
 
               {/* User Info */}
-              <div className="flex-1 text-center sm:text-left">
+              <div className="flex-1 min-w-0 text-center sm:text-left">
                 {isEditingProfile ? (
                   <input
                     type="text"
@@ -258,14 +258,16 @@ export default function ProfilePage({ onClose }: ProfilePageProps) {
                     {user?.full_name || 'No name set'}
                   </h3>
                 )}
-                <p className="text-gray-600 flex items-center justify-center sm:justify-start gap-2 mt-1">
-                  <Mail className="w-4 h-4" />
-                  {user?.email}
+                <p className="text-gray-600 flex items-center justify-center sm:justify-start gap-2 mt-1 min-w-0">
+                  <Mail className="w-4 h-4 shrink-0" />
+                  <span className="block max-w-[180px] truncate sm:max-w-full sm:overflow-visible sm:whitespace-normal sm:text-clip" title={user?.email}>
+                    {user?.email}
+                  </span>
                 </p>
                 <div className="flex items-center justify-center sm:justify-start gap-4 mt-3">
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-violet-100 text-violet-700 rounded-full text-sm font-medium">
                     <Sparkles className="w-3.5 h-3.5" />
-                    {user?.comparison_count || 0} comparisons
+                    {user?.comparison_used || 0}/{user?.comparison_limit || 0} comparisons
                   </span>
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-green-100 text-green-700 rounded-full text-sm font-medium">
                     <CheckCircle className="w-3.5 h-3.5" />
@@ -275,7 +277,7 @@ export default function ProfilePage({ onClose }: ProfilePageProps) {
               </div>
 
               {/* Edit Button */}
-              <div className="flex gap-2">
+              <div className="flex justify-center sm:justify-end gap-2 shrink-0 sm:self-start">
                 {isEditingProfile ? (
                   <>
                     <button
@@ -317,8 +319,8 @@ export default function ProfilePage({ onClose }: ProfilePageProps) {
                   <BarChart3 className="w-5 h-5 text-violet-600" />
                 </div>
                 <div>
-                  <p className="text-2xl font-bold text-gray-900">{user?.comparison_count || 0}</p>
-                  <p className="text-xs text-gray-500">Comparisons</p>
+                  <p className="text-2xl font-bold text-gray-900">{user?.comparison_used || 0}</p>
+                  <p className="text-xs text-gray-500">Comparisons used</p>
                 </div>
               </div>
             </div>
@@ -350,7 +352,7 @@ export default function ProfilePage({ onClose }: ProfilePageProps) {
                   <User className="w-5 h-5 text-amber-600" />
                 </div>
                 <div>
-                  <p className="text-sm font-bold text-gray-900">Free</p>
+                  <p className="text-sm font-bold text-gray-900">{user?.role === 'admin' ? 'Admin' : 'Free'}</p>
                   <p className="text-xs text-gray-500">Account type</p>
                 </div>
               </div>

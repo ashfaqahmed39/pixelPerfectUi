@@ -9,6 +9,7 @@ docker-compose up -d     # Start services
 
 ## 🌐 Access URLs
 - **Frontend**: http://localhost:5173
+- **Admin Panel**: http://localhost:4173
 - **Backend API**: http://localhost:8000
 - **API Docs**: http://localhost:8000/docs
 - **Health Check**: http://localhost:8000/api/v1/health
@@ -27,6 +28,7 @@ docker-compose restart backend
 # View logs
 docker-compose logs -f
 docker-compose logs -f backend
+docker-compose logs -f admin-panel
 
 # Check status
 docker-compose ps
@@ -43,7 +45,21 @@ docker-compose ps
 # Rebuild after dependency changes
 docker-compose build backend
 docker-compose build frontend
+docker-compose build admin-panel
 ```
+
+## ✨ Comparison Feature Flags (Built-in)
+- Upload design image (Figma side)
+- Upload website screenshot
+- Inject login script before capture
+- Selector-based component screenshot mode
+- Download CSV of found issues
+
+## ⚙️ Admin System Config
+- Navigate to Admin Panel -> Settings
+- Update free comparisons for newly registered users (DB-backed)
+- Update admin comparison limit bootstrap setting (DB-backed)
+- Update Figma request cooldown window in seconds (DB-backed)
 
 ## 🗄️ Database
 ```bash
@@ -92,6 +108,7 @@ docker-compose config
 # Find process using port
 lsof -i :8000
 lsof -i :5173
+lsof -i :4173
 lsof -i :5432
 
 # Kill process
@@ -115,11 +132,13 @@ Required in `.env`:
 - `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`
 - `DEBUG`, `API_V1_PREFIX`, `CORS_ORIGINS`
 - `FRONTEND_URL`
+- `ADMIN_PANEL_PORT`, `ADMIN_PANEL_API_BASE_URL`, `ADMIN_PANEL_AUTH_TOKEN_KEY`
 
 Optional:
 - SMTP settings (for emails)
 - Figma OAuth (for Figma integration)
 - AWS S3 (for production storage)
+- Figma cooldown seed default in backend env (`FIGMA_REQUEST_COOLDOWN_SECONDS`)
 
 ## 📚 Documentation
 - `SETUP.md` - Complete setup guide

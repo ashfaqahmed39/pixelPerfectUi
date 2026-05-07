@@ -5,8 +5,8 @@ from datetime import datetime
 import logging
 import json
 
-from sqlalchemy.orm import Session
-from sqlalchemy import desc, or_, and_
+from sqlalchemy.orm import Session, load_only
+from sqlalchemy import desc, or_, and_, func
 
 from ..db.base import SessionLocal
 from ..db.models import Comparison, ViewportResult
@@ -166,7 +166,36 @@ class ComparisonService:
         try:
             db = self._get_db()
             try:
-                query = db.query(Comparison)
+                query = db.query(Comparison).options(
+                    load_only(
+                        Comparison.id,
+                        Comparison.job_id,
+                        Comparison.user_id,
+                        Comparison.comparison_number,
+                        Comparison.figma_url,
+                        Comparison.website_url,
+                        Comparison.viewport_width,
+                        Comparison.viewport_height,
+                        Comparison.viewport_name,
+                        Comparison.comparison_mode,
+                        Comparison.match_score,
+                        Comparison.total_differences,
+                        Comparison.critical_count,
+                        Comparison.warning_count,
+                        Comparison.info_count,
+                        Comparison.status,
+                        Comparison.error_message,
+                        Comparison.figma_screenshot_url,
+                        Comparison.website_screenshot_url,
+                        Comparison.visual_diff_url,
+                        Comparison.report_json,
+                        Comparison.project_name,
+                        Comparison.tags,
+                        Comparison.created_at,
+                        Comparison.completed_at,
+                        Comparison.updated_at,
+                    )
+                )
                 
                 # Apply filters
                 if user_id:
@@ -187,7 +216,7 @@ class ComparisonService:
                 # Apply pagination
                 comparisons = query.offset(offset).limit(limit).all()
                 
-                return [self._comparison_to_dict(c) for c in comparisons]
+                return [self._comparison_to_dict(c, include_report_json=False) for c in comparisons]
                 
             finally:
                 db.close()
@@ -228,19 +257,114 @@ class ComparisonService:
             logger.error(f"Error getting history count: {e}")
             return 0
     
-    def delete_comparison(self, job_id: str) -> bool:
-        """Delete a comparison by job ID."""
+    def delete_comparison(self, job_id: str, user_id: Optional[str] = None) -> bool:
+        """Delete a comparison by job ID (optionally scoped to owner)."""
         try:
             db = self._get_db()
             try:
                 repo = ComparisonRepository(db)
-                return repo.delete_by_job_id(job_id)
+                comparison = repo.get_by_job_id(job_id)
+                if not comparison:
+                    return False
+
+                if user_id and comparison.user_id != user_id:
+                    return False
+
+                return repo.delete(comparison)
                 
             finally:
                 db.close()
         except Exception as e:
             logger.error(f"Error deleting comparison: {e}")
             return False
+
+    def delete_all(self, user_id: Optional[str] = None) -> int:
+        """Delete all comparisons, or only for a specific user."""
+        try:
+            db = self._get_db()
+            try:
+                query = db.query(Comparison)
+                if user_id:
+                    query = query.filter(Comparison.user_id == user_id)
+
+                ids_to_delete = [row[0] for row in query.with_entities(Comparison.id).all()]
+                count = len(ids_to_delete)
+                if count == 0:
+                    return 0
+
+                db.query(ViewportResult).filter(ViewportResult.comparison_id.in_(ids_to_delete)).delete(synchronize_session=False)
+                query.delete(synchronize_session=False)
+                db.commit()
+                return count
+            finally:
+                db.close()
+        except Exception as e:
+            logger.error(f"Error deleting all comparisons: {e}")
+            return 0
+
+    def get_stats(self, user_id: Optional[str] = None) -> Dict[str, Any]:
+        """Get aggregate comparison history stats."""
+        try:
+            db = self._get_db()
+            try:
+                query = db.query(Comparison)
+                if user_id:
+                    query = query.filter(Comparison.user_id == user_id)
+
+                total_comparisons = query.count()
+                if total_comparisons == 0:
+                    return {
+                        "total_comparisons": 0,
+                        "avg_match_score": 0.0,
+                        "total_differences_found": 0,
+                        "unique_websites": 0,
+                        "figma_upload_files": 0,
+                    }
+
+                completed_query = query.filter(Comparison.status == "completed")
+
+                avg_match_score = completed_query.with_entities(func.avg(Comparison.match_score)).scalar() or 0.0
+                total_differences_found = completed_query.with_entities(func.sum(Comparison.total_differences)).scalar() or 0
+
+                website_url_query = query.filter(
+                    or_(
+                        Comparison.website_url.ilike("http://%"),
+                        Comparison.website_url.ilike("https://%"),
+                    )
+                )
+                unique_websites = website_url_query.with_entities(
+                    func.count(func.distinct(Comparison.website_url))
+                ).scalar() or 0
+
+                figma_upload_files = query.filter(
+                    and_(
+                        Comparison.figma_url.is_not(None),
+                        Comparison.figma_url != "",
+                        ~Comparison.figma_url.ilike("http://%"),
+                        ~Comparison.figma_url.ilike("https://%"),
+                    )
+                ).with_entities(
+                    func.count(func.distinct(Comparison.figma_url))
+                ).scalar() or 0
+
+                return {
+                    "total_comparisons": int(total_comparisons),
+                    "avg_match_score": float(avg_match_score),
+                    "total_differences_found": int(total_differences_found),
+                    "unique_websites": int(unique_websites),
+                    "figma_upload_files": int(figma_upload_files),
+                }
+            finally:
+                db.close()
+        except Exception as e:
+            logger.error(f"Error getting history stats: {e}")
+            return {
+                "total_comparisons": 0,
+                "avg_match_score": 0.0,
+                "total_differences_found": 0,
+                "unique_websites": 0,
+                "figma_upload_files": 0,
+            }
     
     def save_viewport_result(
         self,
@@ -299,9 +423,13 @@ class ComparisonService:
             logger.error(f"Error getting viewport results: {e}")
             return []
     
-    def _comparison_to_dict(self, comparison: Comparison) -> Dict[str, Any]:
+    def _comparison_to_dict(
+        self,
+        comparison: Comparison,
+        include_report_json: bool = True,
+    ) -> Dict[str, Any]:
         """Convert Comparison model to dictionary."""
-        return {
+        data = {
             "id": comparison.id,
             "job_id": comparison.job_id,
             "user_id": comparison.user_id,
@@ -317,9 +445,11 @@ class ComparisonService:
             "critical_count": comparison.critical_count,
             "warning_count": comparison.warning_count,
             "info_count": comparison.info_count,
+            "ignored_count": 0,
+            "screenshot_mode": "fullpage",
+            "login_script_used": False,
             "status": comparison.status,
             "error_message": comparison.error_message,
-            "report_json": comparison.report_json,
             "figma_screenshot_url": comparison.figma_screenshot_url,
             "website_screenshot_url": comparison.website_screenshot_url,
             "visual_diff_url": comparison.visual_diff_url,
@@ -329,6 +459,26 @@ class ComparisonService:
             "completed_at": comparison.completed_at.isoformat() if comparison.completed_at else None,
             "updated_at": comparison.updated_at.isoformat() if comparison.updated_at else None
         }
+
+        try:
+            report_json = comparison.report_json or {}
+            if isinstance(report_json, dict):
+                ignored_count = report_json.get("ignored_count")
+                if ignored_count is None:
+                    ignored_ids = report_json.get("ignored_difference_ids") or []
+                    ignored_count = len(ignored_ids) if isinstance(ignored_ids, list) else 0
+                data["ignored_count"] = int(ignored_count or 0)
+                run_context = report_json.get("run_context") or {}
+                if isinstance(run_context, dict):
+                    mode = str(run_context.get("screenshot_mode") or "").strip().lower()
+                    data["screenshot_mode"] = mode if mode in {"fullpage", "component"} else "fullpage"
+                    data["login_script_used"] = bool(run_context.get("login_script_used"))
+        except Exception:
+            data["ignored_count"] = 0
+
+        if include_report_json:
+            data["report_json"] = comparison.report_json
+        return data
     
     def _viewport_result_to_dict(self, result: ViewportResult) -> Dict[str, Any]:
         """Convert ViewportResult model to dictionary."""
@@ -387,8 +537,14 @@ class ComparisonHistory:
                          status: Optional[str] = None, user_id: Optional[str] = None) -> int:
         return comparison_service.get_history_count(website_url, project_name, status, user_id)
     
-    def delete_comparison(self, job_id: str) -> bool:
-        return comparison_service.delete_comparison(job_id)
+    def delete_comparison(self, job_id: str, user_id: Optional[str] = None) -> bool:
+        return comparison_service.delete_comparison(job_id, user_id=user_id)
+
+    def delete_all(self, user_id: Optional[str] = None) -> int:
+        return comparison_service.delete_all(user_id=user_id)
+
+    def get_stats(self, user_id: Optional[str] = None) -> Dict[str, Any]:
+        return comparison_service.get_stats(user_id=user_id)
     
     def save_viewport_result(self, comparison_id: str, viewport_name: str, viewport_width: int,
                             viewport_height: int, match_score: float = 0.0, total_differences: int = 0,

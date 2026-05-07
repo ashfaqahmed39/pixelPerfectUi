@@ -12,7 +12,7 @@ This is a full-stack web application that automatically compares Figma designs w
 - **Playwright** - Browser automation for capturing website screenshots
 - **ReportLab** - PDF report generation
 - **Pillow (PIL)** - Image processing and comparison
-- **SQLite** - Lightweight database for comparison history
+- **PostgreSQL** - Persistent relational database for users, auth, jobs, and history
 - **Pydantic** - Data validation and settings management
 
 ### Frontend (React/TypeScript)
@@ -23,6 +23,13 @@ This is a full-stack web application that automatically compares Figma designs w
 - **React-Toastify** - Toast notifications
 - **React-Compare-Slider** - Visual side-by-side comparison
 - **Lucide React** - Icon library
+
+### Admin Panel Frontend (React/TypeScript)
+- Separate app in `admin-panel/`
+- Dedicated admin login and protected routes
+- Dashboard summary cards for account and quota metrics
+- User management UI (create, edit, password reset, status, limit updates)
+- Settings UI for DB-backed system config (free comparisons default + cooldown runtime config)
 
 ---
 
@@ -61,6 +68,13 @@ This is a full-stack web application that automatically compares Figma designs w
 - Captures full-page screenshots at specified viewport sizes
 - Extracts computed CSS styles from DOM elements
 - Supports custom wait conditions for dynamic content
+- Supports optional login script injection (Playwright actions) before capture
+- Supports selector-based component-only capture using `component_selector`
+
+### 2.1 Upload-based Comparison Inputs
+- Figma side supports uploaded design image input
+- Website side supports uploaded screenshot input
+- Upload endpoint: `/api/v1/upload/image`
 
 ### 3. Comparison Engine
 **Component:** `UIComparator` class → Structural + Visual comparison
@@ -86,6 +100,7 @@ Detects these types of differences:
   - Visual comparison screenshots
   - Detailed differences with element names and coordinates
   - Severity levels (Critical, Warning, Info)
+- **CSV Export** - Downloadable issues list from report UI
 
 ### 6. OAuth 2.0 Integration
 **Flow:** Frontend → Backend → Figma OAuth → Token Storage
@@ -100,13 +115,29 @@ Detects these types of differences:
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/v1/compare` | POST | Start a new comparison job |
+| `/api/v1/compare` | POST | Start a new comparison job (quota enforced for non-admin users) |
+| `/api/v1/compare/cooldown-status` | POST | Get real-time cooldown/cache eligibility status for current Figma request |
+| `/api/v1/upload/image` | POST | Upload image for Figma/Website upload modes |
 | `/api/v1/progress/{job_id}` | GET | Get job progress (polling) |
 | `/api/v1/report/{job_id}` | GET | Get comparison results |
 | `/api/v1/history` | GET | List past comparisons |
 | `/api/v1/oauth/authorize` | GET | Get Figma OAuth URL |
 | `/api/v1/oauth/callback` | GET | OAuth callback handler |
 | `/api/v1/oauth/status` | GET | Check OAuth status |
+| `/api/v1/admin/users` | GET | List users (admin only) |
+| `/api/v1/admin/users` | POST | Create user (admin only) |
+| `/api/v1/admin/users/{user_id}` | GET | Get user details (admin only) |
+| `/api/v1/admin/users/{user_id}` | PUT | Update user details (admin only) |
+| `/api/v1/admin/users/{user_id}/password` | PUT | Reset/change user password (admin only) |
+| `/api/v1/admin/users/{user_id}/status` | PATCH | Activate/deactivate user (admin only) |
+| `/api/v1/admin/users/{user_id}/comparison-limit` | PATCH | Update comparison limit (admin only) |
+| `/api/v1/admin/config` | GET | Read admin-editable system config |
+| `/api/v1/admin/config` | PUT | Update admin-editable system config |
+
+`/api/v1/admin/config` includes settings like:
+- `free_comparisons_for_new_user`
+- `admin_comparison_limit`
+- `figma_request_cooldown_seconds`
 
 ---
 
@@ -151,6 +182,15 @@ figma-website-diff/
 │   │   └── App.tsx
 │   ├── package.json
 │   └── vite.config.ts
+│
+├── admin-panel/
+│   ├── src/
+│   │   ├── pages/
+│   │   ├── services/
+│   │   ├── components/
+│   │   └── context/
+│   ├── package.json
+│   └── vite.config.ts
 ```
 
 ---
@@ -181,6 +221,13 @@ npm install
 npm run dev
 ```
 
+### Admin Panel
+```bash
+cd admin-panel
+npm install
+npm run dev
+```
+
 ---
 
 ## Environment Variables
@@ -190,7 +237,13 @@ npm run dev
 FIGMA_CLIENT_ID=your_client_id
 FIGMA_CLIENT_SECRET=your_client_secret
 FIGMA_REDIRECT_URI=http://localhost:8000/api/v1/oauth/callback
+
+# Figma uncached/force-refresh cooldown seed default (seconds)
+FIGMA_REQUEST_COOLDOWN_SECONDS=120
 ```
+
+These backend env values are used as first-run defaults for DB-backed runtime settings.
+Admins can modify runtime values from Admin Panel -> Settings without editing env files.
 
 ---
 

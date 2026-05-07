@@ -29,10 +29,12 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./backend:/app
+      - .:/workspace
       - backend-outputs:/app/outputs
       - /etc/localtime:/etc/localtime:ro
     environment:
       - TZ=${TZ:-Asia/Dhaka}
+      - PROJECT_ROOT=/workspace
       - DEBUG=${DEBUG}
       - API_V1_PREFIX=${API_V1_PREFIX}
       - CORS_ORIGINS=${CORS_ORIGINS}
@@ -60,14 +62,6 @@ services:
       - AWS_REGION=${AWS_REGION:-ap-southeast-1}
       - AWS_S3_BUCKET=${AWS_S3_BUCKET:-}
       - AWS_S3_CUSTOM_DOMAIN=${AWS_S3_CUSTOM_DOMAIN:-}
-      # Gemini User-View Report Formatting
-      - REPORT_FORMATTER_PROVIDER=${REPORT_FORMATTER_PROVIDER:-gemini}
-      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-1.5-flash}
-      - GEMINI_TIMEOUT_SECONDS=${GEMINI_TIMEOUT_SECONDS:-20}
-      - GEMINI_API_KEY_1=${GEMINI_API_KEY_1:-}
-      - GEMINI_API_KEY_2=${GEMINI_API_KEY_2:-}
-      - GEMINI_API_KEY_3=${GEMINI_API_KEY_3:-}
-      - GEMINI_API_KEYS=${GEMINI_API_KEYS:-}
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     depends_on:
       db:
@@ -93,6 +87,26 @@ services:
     environment:
       - VITE_API_URL=http://localhost:8000
     command: npm run dev -- --host
+    depends_on:
+      - backend
+
+  # Admin Panel React App
+  admin-panel:
+    build:
+      context: ./admin-panel
+      dockerfile: Dockerfile
+    container_name: pixel-perfect-admin-panel
+    restart: unless-stopped
+    ports:
+      - "${ADMIN_PANEL_PORT:-4173}:4173"
+    volumes:
+      - ./admin-panel:/app
+      - /app/node_modules
+    environment:
+      - VITE_ADMIN_PORT=4173
+      - VITE_API_BASE_URL=${ADMIN_PANEL_API_BASE_URL:-http://localhost:8000/api/v1}
+      - VITE_AUTH_TOKEN_KEY=${ADMIN_PANEL_AUTH_TOKEN_KEY:-admin_auth_token}
+    command: npm run dev -- --host --port 4173
     depends_on:
       - backend
 

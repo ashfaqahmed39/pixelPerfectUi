@@ -48,6 +48,14 @@ figma-website-diff/
 │   ├── package.json
 │   └── vite.config.ts
 │
+├── admin-panel/                # Separate React + TypeScript Admin App
+│   ├── src/
+│   │   ├── pages/              # Admin login, dashboard, users
+│   │   ├── components/         # Layout, table, modals, states
+│   │   ├── services/           # API service layer
+│   │   └── context/            # Auth state + protected routes
+│   └── vite.config.ts
+│
 └── docker-compose.yml          # Docker orchestration
 ```
 
@@ -121,6 +129,20 @@ figma-website-diff/
 User → AuthPage → POST /auth/signup/request-otp → Email OTP
                 → POST /auth/signup/verify-otp → JWT Token → AuthContext
                 → POST /auth/login → JWT Token → AuthContext
+
+Admin → Admin Login Page (/admin-panel)
+      → POST /auth/login
+      → GET /auth/me (role must be admin)
+      → Protected admin routes (/dashboard, /users)
+```
+
+### 3.4 Admin User Management Flow
+```
+Admin UI → /api/v1/admin/users (GET/POST)
+        → /api/v1/admin/users/{id} (GET/PUT)
+        → /api/v1/admin/users/{id}/password (PUT)
+        → /api/v1/admin/users/{id}/status (PATCH)
+        → /api/v1/admin/users/{id}/comparison-limit (PATCH)
 ```
 
 ### 3.2 Comparison Flow
@@ -134,6 +156,22 @@ User → AuthPage → POST /auth/signup/request-otp → Email OTP
    d. ReportGenerator → Creates HTML/JSON report
 4. WebSocket sends progress updates
 5. ReportDisplay shows results with slider comparison
+
+### 3.5 Extended Comparison Features
+```
+- Upload image mode: /api/v1/upload/image for both Figma-side and Website-side inputs
+- Authenticated capture: login_script executes Playwright steps before screenshot
+- Selector capture: screenshot_mode=component + component_selector for component-level capture
+- CSV download: issue list export from frontend report components
+
+### 3.6 System Config Flow (Admin-Managed)
+```
+Admin Settings UI -> GET/PUT /api/v1/admin/config
+                  -> backend service reads/writes system_configs table
+Signup flow -> auth.register_user() reads free_comparisons_for_new_user from DB config
+Cooldown flow -> compare endpoints read figma_request_cooldown_seconds from DB config
+```
+```
 ```
 
 ### 3.3 Figma OAuth Flow

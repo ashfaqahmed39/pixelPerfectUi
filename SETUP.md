@@ -45,8 +45,9 @@ Or run in detached mode:
 docker-compose up -d
 ```
 
-### 5. Access the Application
+### 5. Access the Applications
 - **Frontend**: http://localhost:5173
+- **Admin Panel**: http://localhost:4173
 - **Backend API**: http://localhost:8000
 - **API Documentation**: http://localhost:8000/docs
 - **PostgreSQL**: localhost:5432
@@ -58,11 +59,30 @@ docker-compose up -d
 - Hot reload enabled for development
 - Built with React, TypeScript, TailwindCSS
 
+### Admin Panel (React + Vite)
+- Port: 4173
+- Separate app in `admin-panel/`
+- Admin login, dashboard, and user management
+- Uses backend admin APIs (`/api/v1/admin/*`)
+- Includes Settings page for DB-backed system config:
+  - free comparisons for new users
+  - admin comparison limit (bootstrap default admin quota)
+  - Figma request cooldown window in seconds
+
 ### Backend (FastAPI)
 - Port: 8000
 - Auto-reload enabled for development
 - Includes Playwright for website capture
 - Image processing with OpenCV and scikit-image
+- Supports `/api/v1/upload/image` for comparison upload modes
+- Supports login script injection and selector-based screenshot options
+
+### Main Comparison Frontend Feature Highlights
+- Figma input supports URL+token and uploaded design image
+- Website input supports URL capture and uploaded screenshot
+- Optional login script injection before screenshot capture
+- Component selector capture mode for component-level screenshots
+- CSV download of found issues from report pages
 
 ### Database (PostgreSQL)
 - Port: 5432
@@ -79,6 +99,7 @@ docker-compose logs -f
 # Specific service
 docker-compose logs -f backend
 docker-compose logs -f frontend
+docker-compose logs -f admin-panel
 docker-compose logs -f db
 ```
 
@@ -147,6 +168,10 @@ If ports 5173, 8000, or 5432 are already in use:
 1. Stop the conflicting service
 2. Or modify the port mappings in `docker-compose.yml`
 
+If port 4173 is already in use:
+1. Stop the conflicting service
+2. Or change `ADMIN_PANEL_PORT` in `.env`
+
 ### Playwright Browser Issues
 If Playwright fails to launch browsers:
 - The Dockerfile includes all necessary dependencies
@@ -168,6 +193,12 @@ If Playwright fails to launch browsers:
 2. Vite hot-reload will update automatically
 3. No rebuild needed for code changes
 4. Rebuild only if you modify `package.json` or `Dockerfile`
+
+#### Admin Panel Changes
+1. Edit files in `./admin-panel`
+2. Vite hot-reload will update automatically
+3. No rebuild needed for code changes
+4. Rebuild only if you modify `admin-panel/package.json` or `admin-panel/Dockerfile`
 
 ### Running Tests
 ```bash
@@ -203,6 +234,9 @@ For production deployment:
 
 ## Environment Variables Reference
 
+Backend app runtime variables (including `ADMIN_COMPARISON_LIMIT`) should be managed in `backend/.env`.
+Root `.env` is primarily for docker-compose orchestration variables.
+
 ### Required Variables
 - `POSTGRES_USER`: Database username
 - `POSTGRES_PASSWORD`: Database password
@@ -211,6 +245,9 @@ For production deployment:
 - `API_V1_PREFIX`: API route prefix
 - `CORS_ORIGINS`: Allowed CORS origins (JSON array)
 - `FRONTEND_URL`: Frontend application URL
+- `ADMIN_PANEL_PORT`: Admin panel port mapping (default 4173)
+- `ADMIN_PANEL_API_BASE_URL`: Backend API base URL for admin panel
+- `ADMIN_PANEL_AUTH_TOKEN_KEY`: localStorage token key for admin panel
 
 ### Optional Variables
 - `SMTP_HOST`: SMTP server for emails
@@ -227,6 +264,11 @@ For production deployment:
 - `AWS_REGION`: AWS region
 - `AWS_S3_BUCKET`: S3 bucket name
 - `AWS_S3_CUSTOM_DOMAIN`: Custom CDN domain
+- `ADMIN_EMAIL`: Default admin bootstrap email
+- `ADMIN_PASSWORD`: Default admin bootstrap password
+- `ADMIN_FULL_NAME`: Default admin display name
+- `ADMIN_COMPARISON_LIMIT`: First-start seed for DB setting `admin_comparison_limit`
+- `FIGMA_REQUEST_COOLDOWN_SECONDS`: First-start seed for DB setting `figma_request_cooldown_seconds`
 
 ## Support
 

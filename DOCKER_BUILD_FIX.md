@@ -44,6 +44,14 @@ cp .env.example .env
 
 Then edit `.env` with your actual configuration values.
 
+For cooldown defaults, you can also seed:
+
+```env
+FIGMA_REQUEST_COOLDOWN_SECONDS=240
+```
+
+Admins can update this at runtime from Admin Panel -> Settings.
+
 ### 2. Build and Run
 
 #### Option 1: Using the Build Script (Recommended)
@@ -65,6 +73,18 @@ docker-compose up
 docker-compose build backend
 docker-compose up
 ```
+
+### 3. Admin Panel Service
+
+The repository now includes a separate `admin-panel` service in `docker-compose.yml`.
+
+```bash
+docker-compose up -d backend frontend admin-panel db
+```
+
+Access URLs:
+- Main frontend: http://localhost:5173
+- Admin panel: http://localhost:4173
 
 ## Additional Troubleshooting
 

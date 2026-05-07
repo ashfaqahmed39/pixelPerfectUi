@@ -59,6 +59,9 @@ async def get_comparison_history(
             critical_count=item.get("critical_count", 0),
             warning_count=item.get("warning_count", 0),
             info_count=item.get("info_count", 0),
+            ignored_count=item.get("ignored_count", 0),
+            screenshot_mode=item.get("screenshot_mode", "fullpage"),
+            login_script_used=bool(item.get("login_script_used", False)),
             status=item.get("status", "pending"),
             project_name=item.get("project_name"),
             tags=json.loads(item["tags"]) if item.get("tags") else None,
@@ -85,7 +88,8 @@ async def get_history_stats(
         total_comparisons=stats.get("total_comparisons", 0) or 0,
         avg_match_score=stats.get("avg_match_score", 0.0) or 0.0,
         total_differences_found=stats.get("total_differences_found", 0) or 0,
-        unique_websites=stats.get("unique_websites", 0) or 0
+        unique_websites=stats.get("unique_websites", 0) or 0,
+        figma_upload_files=stats.get("figma_upload_files", 0) or 0
     )
 
 

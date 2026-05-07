@@ -47,6 +47,27 @@
 - `auth_endpoints.py` (existing) - Authentication
 - `websocket.py` (existing) - Real-time updates
 
+### 10. Admin Management + Separate Admin Frontend ✅
+- ✅ Added `admin_endpoints.py` with admin-only user lifecycle APIs
+- ✅ Added role-based guard (`admin` / `user`) for protected admin actions
+- ✅ Added user quota fields and enforcement for comparison usage limits
+- ✅ Added standalone `admin-panel/` React app with protected routes and user management UI
+- ✅ Integrated `admin-panel` service in Docker Compose
+
+### 11. Report Formatter Environment Documentation ✅
+- ✅ Documented report formatter env configuration in setup docs
+
+### 13. DB-Backed Runtime Settings ✅
+- ✅ Added `system_configs` persistence for runtime settings
+- ✅ Admin panel settings can update free signup comparisons and Figma cooldown seconds
+- ✅ Signup and formatter flows now read runtime config from backend DB
+
+### 12. Advanced Comparison UX Documentation ✅
+- ✅ Documented Figma upload mode and website upload mode
+- ✅ Documented login script injection before website capture
+- ✅ Documented selector-based component screenshot capture
+- ✅ Documented CSV issue export in report views
+
 ### 5. Background Tasks Separation
 - ✅ Created `app/tasks/` directory
 - ✅ Moved background processing logic out of endpoints

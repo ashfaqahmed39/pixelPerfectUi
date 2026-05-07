@@ -6,6 +6,9 @@ export default {
   ],
   theme: {
     extend: {
+      fontSize: {
+        'xxs': '8px',
+      },
       colors: {
         primary: {
           50: '#f5f7ff',

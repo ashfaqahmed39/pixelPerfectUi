@@ -95,6 +95,12 @@ class Difference(BaseModel):
     description: str = Field(..., description="Human-readable description of the difference")
     screenshot_url: Optional[str] = Field(None, description="URL to difference screenshot")
     coordinates: Optional[Dict[str, int]] = Field(None, description="Element coordinates")
+    figma_coordinates: Optional[Dict[str, int]] = Field(None, description="Figma element coordinates and size")
+    website_coordinates: Optional[Dict[str, int]] = Field(None, description="Website element coordinates and size")
+    figma_marker_image_url: Optional[str] = Field(None, description="Figma screenshot with marked issue")
+    website_marker_image_url: Optional[str] = Field(None, description="Website screenshot with marked issue")
+    figma_crop_image_url: Optional[str] = Field(None, description="Cropped Figma issue preview")
+    website_crop_image_url: Optional[str] = Field(None, description="Cropped website issue preview")
 
 
 class ComparisonSummary(BaseModel):
@@ -117,53 +123,27 @@ class DiffReport(BaseModel):
     figma_screenshot_url: Optional[str] = None
     website_screenshot_url: Optional[str] = None
     visual_diff_url: Optional[str] = None
+    visual_processing: bool = False
+    visual_status: Literal["not_started", "processing", "completed", "failed"] = "not_started"
+    issue_preview_processing: bool = False
+    issue_preview_status: Literal["not_started", "processing", "completed", "failed"] = "not_started"
     report_html_url: Optional[str] = None
+    report_version: str = "2.0"
+    report_mode: Literal["detailed", "early_exit"] = "detailed"
+    stage_0_basic_match: Optional[bool] = None
+    stage_0_basic_match_score: float = 0.0
+    stage_1_detail_score: Optional[float] = None
+    ignored_difference_ids: List[str] = Field(default_factory=list)
+    ignored_count: int = 0
+    early_exit_reason: Optional[Dict[str, Any]] = None
+    matched_elements: Optional[Dict[str, Any]] = None
+    matched_element_coverage: Optional[Dict[str, Any]] = None
+    content_differences: List[Difference] = Field(default_factory=list)
+    style_differences: List[Difference] = Field(default_factory=list)
+    severity_summary: Dict[str, int] = Field(default_factory=dict)
+    decision_trace: Dict[str, Any] = Field(default_factory=dict)
+    overall_match_score: float = Field(0.0, ge=0.0, le=100.0)
     error: Optional[str] = None
-
-
-class UserViewSeverity(str, Enum):
-    """Supported severity groupings for user-view reports."""
-    CRITICAL = "critical"
-    WARNING = "warning"
-    INFO = "info"
-
-
-class UserViewIssue(BaseModel):
-    """Formatted issue item for user-view reports."""
-    title: str
-    selector: Optional[str] = None
-    issue: str
-    figma: Optional[str] = None
-    website: Optional[str] = None
-
-
-class UserViewSection(BaseModel):
-    """Grouped section for user-view reports."""
-    severity: UserViewSeverity
-    count: int = 0
-    issues: List[UserViewIssue] = Field(default_factory=list)
-
-
-class UserViewSummary(BaseModel):
-    """Summary block for user-view reports."""
-    critical: int = 0
-    warnings: int = 0
-    info: int = 0
-    critical_breakdown: Dict[str, int] = Field(default_factory=dict)
-    warning_breakdown: Dict[str, int] = Field(default_factory=dict)
-    info_breakdown: Dict[str, int] = Field(default_factory=dict)
-    impact: str = ""
-
-
-class UserViewReportResponse(BaseModel):
-    """Human-friendly report response used by the User View tab."""
-    job_id: str
-    status: Literal["ready", "error"] = "ready"
-    markdown: Optional[str] = None
-    summary: UserViewSummary = Field(default_factory=UserViewSummary)
-    sections: List[UserViewSection] = Field(default_factory=list)
-    error: Optional[str] = None
-    provider: Optional[str] = None
 
 
 class ComparisonResponse(BaseModel):
@@ -173,6 +153,7 @@ class ComparisonResponse(BaseModel):
     message: str
     progress_url: Optional[str] = None
     report_url: Optional[str] = None
+    figma_token_cooldown_seconds: Optional[int] = None
 
 
 class ProgressUpdate(BaseModel):
@@ -256,6 +237,9 @@ class HistoryItem(BaseModel):
     critical_count: int = 0
     warning_count: int = 0
     info_count: int = 0
+    ignored_count: int = 0
+    screenshot_mode: Literal["fullpage", "component"] = "fullpage"
+    login_script_used: bool = False
     status: str = "pending"
     project_name: Optional[str] = None
     tags: Optional[List[str]] = None
@@ -277,6 +261,7 @@ class HistoryStats(BaseModel):
     avg_match_score: float = 0.0
     total_differences_found: int = 0
     unique_websites: int = 0
+    figma_upload_files: int = 0
 
 
 class HealthCheckResponse(BaseModel):
