@@ -69,7 +69,7 @@ export default function Header() {
                     </div>
                     <Settings className="w-4 h-4 text-gray-400 group-hover:text-violet-600 transition-colors hidden sm:block" />
                   </button>
-                  {/* {user.role === 'admin' && (
+                  {user.role === 'admin' && (
                     <button
                       onClick={() => navigate('/admin')}
                       className="flex items-center gap-2 px-3 py-2 bg-primary-50 hover:bg-primary-100 text-primary-700 rounded-lg transition-colors"
@@ -78,13 +78,13 @@ export default function Header() {
                       <Shield className="w-4 h-4" />
                       <span className="hidden sm:inline">Admin</span>
                     </button>
-                  )} */}
-                  {user.role === 'admin' && (
+                  )}
+                  {/* {user.role === 'admin' && (
                     <span className="flex items-center gap-2 px-3 py-3 bg-primary-50 text-primary-700 rounded-lg transition-colors">
                       <Shield className="w-4 h-4" />
                       <span className="hidden sm:inline">Admin</span>
                     </span>
-                  )}
+                  )} */}
                   <button
                     onClick={logout}
                     className="p-2 text-gray-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"

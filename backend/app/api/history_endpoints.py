@@ -51,6 +51,8 @@ async def get_comparison_history(
             job_id=item["job_id"],
             figma_url=item.get("figma_url"),
             website_url=item["website_url"],
+            implementation_target=item.get("implementation_target", "website"),
+            implementation_source=item.get("implementation_source", "website_url"),
             viewport_name=item.get("viewport_name", "desktop"),
             viewport_width=item.get("viewport_width", 1440),
             viewport_height=item.get("viewport_height", 1024),

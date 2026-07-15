@@ -67,6 +67,14 @@ class ComparisonOptions(BaseModel):
         None,
         description="CSS selector used when screenshot_mode='component'"
     )
+    app_normalization: Optional[Dict[str, Any]] = Field(
+        None,
+        description="Native app screenshot normalization options for system bars and scaling"
+    )
+    figma_normalization: Optional[Dict[str, Any]] = Field(
+        None,
+        description="Figma image normalization options applied before visual comparison"
+    )
 
 
 class WebsiteInput(BaseModel):
@@ -79,6 +87,8 @@ class ComparisonRequest(BaseModel):
     """Request model for comparison API."""
     figma_input: FigmaInput
     website_input: WebsiteInput
+    implementation_target: Literal["website", "app"] = "website"
+    implementation_source: Literal["website_url", "website_upload", "app_capture", "app_upload"] = "website_url"
     options: Optional[ComparisonOptions] = Field(default_factory=ComparisonOptions)
 
 
@@ -116,6 +126,8 @@ class DiffReport(BaseModel):
     """Complete difference report."""
     job_id: str
     status: Literal["processing", "completed", "failed"] = "processing"
+    implementation_target: Literal["website", "app"] = "website"
+    implementation_source: Literal["website_url", "website_upload", "app_capture", "app_upload"] = "website_url"
     created_at: datetime = Field(default_factory=datetime.utcnow)
     completed_at: Optional[datetime] = None
     summary: ComparisonSummary = Field(default_factory=ComparisonSummary)
@@ -229,6 +241,8 @@ class HistoryItem(BaseModel):
     job_id: str
     figma_url: Optional[str] = None
     website_url: str
+    implementation_target: Literal["website", "app"] = "website"
+    implementation_source: Literal["website_url", "website_upload", "app_capture", "app_upload"] = "website_url"
     viewport_name: str = "desktop"
     viewport_width: int = 1440
     viewport_height: int = 1024

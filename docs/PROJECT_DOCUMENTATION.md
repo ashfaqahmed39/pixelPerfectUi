@@ -25,11 +25,17 @@ This is a full-stack web application that automatically compares Figma designs w
 - **Lucide React** - Icon library
 
 ### Admin Panel Frontend (React/TypeScript)
-- Separate app in `admin-panel/`
+- Integrated app in `frontend/src/admin`, served under `/admin`
 - Dedicated admin login and protected routes
 - Dashboard summary cards for account and quota metrics
 - User management UI (create, edit, password reset, status, limit updates)
-- Settings UI for DB-backed system config (free comparisons default + cooldown runtime config)
+- Settings UI for DB-backed system config (free comparisons, admin bootstrap limit, Figma cooldown, max issue previews)
+
+### Local Device Helper (Node.js)
+- Standalone helper in `local-daemon/`
+- Runs on the user's computer at `http://127.0.0.1:8765`
+- Supports Android devices/emulators on all supported OSes and iOS simulators on macOS
+- Provides `/health`, `/diagnostics`, `/devices`, `/install`, `/launch`, and `/screenshot`
 
 ---
 
@@ -75,6 +81,12 @@ This is a full-stack web application that automatically compares Figma designs w
 - Figma side supports uploaded design image input
 - Website side supports uploaded screenshot input
 - Upload endpoint: `/api/v1/upload/image`
+
+### 2.2 App Screenshot Comparison
+- The implementation side can be a website, uploaded website screenshot, app upload, or app capture
+- Local mode uses the standalone Local Device Helper for user-owned Android/iOS devices
+- System Android mode uses backend `/api/v1/app/system/*` endpoints and an optional System Android daemon
+- APK package names are inferred with Android tooling when available; users can still provide package names manually
 
 ### 3. Comparison Engine
 **Component:** `UIComparator` class → Structural + Visual comparison
@@ -133,21 +145,32 @@ Detects these types of differences:
 | `/api/v1/admin/users/{user_id}/comparison-limit` | PATCH | Update comparison limit (admin only) |
 | `/api/v1/admin/config` | GET | Read admin-editable system config |
 | `/api/v1/admin/config` | PUT | Update admin-editable system config |
+| `/api/v1/app/local/devices` | GET | List local Android/iOS app devices |
+| `/api/v1/app/local/install` | POST | Install local Android APK or iOS simulator app bundle |
+| `/api/v1/app/local/launch` | POST | Launch local app |
+| `/api/v1/app/local/capture` | POST | Capture local app screenshot |
+| `/api/v1/app/system/devices` | GET | List System Android device presets/status |
+| `/api/v1/app/system/images` | GET | List System Android image installation statuses |
+| `/api/v1/app/system/session/start` | POST | Start System Android emulator session |
+| `/api/v1/app/system/session/install` | POST | Install APK in System Android session |
+| `/api/v1/app/system/session/launch` | POST | Launch APK in System Android session |
+| `/api/v1/app/system/session/capture` | POST | Capture System Android screenshot |
 
 `/api/v1/admin/config` includes settings like:
 - `free_comparisons_for_new_user`
 - `admin_comparison_limit`
 - `figma_request_cooldown_seconds`
+- `max_issue_previews`
 
 ---
 
 ## Data Flow
 
-1. **User submits** Figma URL + Website URL + Token
+1. **User submits** a Figma design input and an implementation input (website URL, uploaded screenshot, app upload, Local capture, or System Android capture)
 2. **Backend creates job** and returns job ID
 3. **Frontend polls** `/progress/{job_id}` for updates
 4. **Backend extracts** Figma design data via API
-5. **Backend captures** website screenshot via Playwright
+5. **Backend captures** website screenshot via Playwright or stores an uploaded/captured app screenshot
 6. **Comparison engine** analyzes both and finds differences
 7. **Reports generated** (HTML + PDF)
 8. **Results returned** to frontend with match score and differences
@@ -160,7 +183,9 @@ Detects these types of differences:
 figma-website-diff/
 ├── backend/
 │   ├── app/
-│   │   ├── api/endpoints.py         # REST API routes
+│   │   ├── api/comparison_endpoints.py # Comparison REST API routes
+│   │   ├── api/app_endpoints.py     # App capture routes
+│   │   ├── api/admin_endpoints.py   # Admin routes
 │   │   ├── config.py                # App configuration
 │   │   ├── models/schemas.py        # Pydantic models
 │   │   └── services/
@@ -169,7 +194,7 @@ figma-website-diff/
 │   │       ├── website_analyzer.py  # Playwright capture
 │   │       ├── ui_comparator.py     # Comparison logic
 │   │       └── pdf_generator.py     # PDF reports
-│   ├── data/                        # SQLite DB, tokens
+│   ├── data/                        # Development token/cache files
 │   └── requirements.txt
 │
 ├── frontend/
@@ -183,14 +208,9 @@ figma-website-diff/
 │   ├── package.json
 │   └── vite.config.ts
 │
-├── admin-panel/
-│   ├── src/
-│   │   ├── pages/
-│   │   ├── services/
-│   │   ├── components/
-│   │   └── context/
-│   ├── package.json
-│   └── vite.config.ts
+├── local-daemon/
+│   ├── src/server.js                # Local Device Helper API
+│   └── scripts/                     # OS background helper installers
 ```
 
 ---
@@ -223,9 +243,8 @@ npm run dev
 
 ### Admin Panel
 ```bash
-cd admin-panel
-npm install
-npm run dev
+# Served by frontend dev server
+open http://localhost:5173/admin
 ```
 
 ---

@@ -139,6 +139,7 @@ class UIComparator:
 
         skip_stage0 = (
             str(figma_data.get("metadata", {}).get("source", "")).lower() == "upload"
+            and str(website_data.get("metadata", {}).get("implementation_target", "website")).lower() != "app"
         )
         stage0 = self._evaluate_basic_match(figma_data, website_data)
         if skip_stage0:
@@ -155,13 +156,14 @@ class UIComparator:
             }
 
         if not stage0["passed"] and stage0.get("should_early_exit", True):
+            target_label = "app" if str(website_data.get("metadata", {}).get("implementation_target", "website")).lower() == "app" else "website"
             blocking_issue = Difference(
                 id=str(uuid.uuid4()),
                 type=DifferenceType.LAYOUT,
                 severity=SeverityLevel.CRITICAL,
                 element_name="Global UI Match Gate",
                 figma_value="Selected Figma frame/component",
-                website_value="Selected website target",
+                website_value=f"Selected {target_label} target",
                 description=stage0.get("reason_message") or "Basic match confidence is very low between design and website",
                 delta=f"Stage-0 score {stage0['score']:.1f}% below threshold {self.stage0_threshold:.1f}%",
             )
@@ -406,8 +408,65 @@ class UIComparator:
         text_overlap = self._calculate_text_overlap_ratio(figma_texts, website_texts)
         matched_ratio = (len(text_matches) / len(figma_texts)) if figma_texts else 0.0
         component_mode = self._is_component_mode(website_data)
+        is_app_comparison = str(website_data.get("metadata", {}).get("implementation_target", "website")).lower() == "app"
         layout_signal = self._calculate_layout_signal(figma_data, website_data)
         visual_signal = self._calculate_visual_signal(figma_data, website_data)
+
+        if is_app_comparison:
+            app_visual_threshold = 0.40
+            app_visual_mismatch_signal = 0.20
+            score = visual_signal * 100.0
+            passed = visual_signal >= app_visual_threshold
+            should_early_exit = not passed and visual_signal < app_visual_mismatch_signal
+            reason_code = "APP_IMAGES_MATCH" if passed else "APP_IMAGES_NOT_SAME"
+            reason_message = (
+                "App screenshots appear visually similar"
+                if passed
+                else "Figma design and app screenshot do not appear to be the same screen"
+            )
+            confidence = "high" if passed else "low"
+
+            return {
+                "passed": passed,
+                "score": round(score, 2),
+                "should_early_exit": should_early_exit,
+                "reason_code": reason_code,
+                "reason_message": reason_message,
+                "matched_elements_count": len(text_matches),
+                "matched_elements": {
+                    "count": len(text_matches),
+                    "sample": [],
+                },
+                "coverage": {
+                    "figma_text_blocks": len(figma_texts),
+                    "website_text_blocks": len(website_texts),
+                    "matched_text_blocks": len(text_matches),
+                    "matched_ratio": round(matched_ratio, 4),
+                    "text_overlap_ratio": round(text_overlap, 4),
+                },
+                "decision_trace": {
+                    "signals": {
+                        "layout_signal": round(layout_signal, 4),
+                        "text_overlap_signal": round(text_overlap, 4),
+                        "matched_ratio_signal": round(matched_ratio, 4),
+                        "visual_signal": round(visual_signal, 4),
+                    },
+                    "thresholds": {
+                        "app_visual_threshold": app_visual_threshold,
+                        "app_visual_mismatch_signal": app_visual_mismatch_signal,
+                    },
+                    "layout_preserved": False,
+                    "text_evidence_passed": False,
+                    "visual_fallback_evidence_passed": passed,
+                    "minimum_evidence_passed": passed,
+                    "very_low_structural": False,
+                    "very_low_layout": False,
+                    "very_low_visual": visual_signal < app_visual_mismatch_signal,
+                    "should_early_exit": should_early_exit,
+                    "reason_code": reason_code,
+                    "confidence": confidence,
+                },
+            }
 
         score = (
             (layout_signal * 0.30)

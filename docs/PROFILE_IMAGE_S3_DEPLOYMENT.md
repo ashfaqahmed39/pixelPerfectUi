@@ -2,7 +2,7 @@
 
 This document provides step-by-step instructions for configuring profile image storage with AWS S3 in production.
 
-> Admin panel note: the dedicated `admin-panel/` app currently focuses on user/account administration and does not upload profile images directly, but backend S3 configuration remains shared across all frontends.
+> Admin panel note: the integrated admin app under `frontend/src/admin` currently focuses on user/account administration and does not upload profile images directly, but backend S3 configuration remains shared across frontend routes.
 
 > Comparison upload note: comparison image uploads (Figma/website upload modes) are stored under backend uploads paths (`uploads/images/`) and are separate from profile image storage.
 
@@ -97,7 +97,7 @@ Add the following variables to your production `.env` file:
 ENVIRONMENT=production
 
 # AWS S3 Configuration (REQUIRED)
-AWS_ACCESS_KEY_ID=AKIAXXXXXXXXXXXXXXXX
+AWS_ACCESS_KEY_ID=XXXXXXXXXXXXXXXXXXX
 AWS_SECRET_ACCESS_KEY=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 AWS_REGION=ap-southeast-1
 AWS_S3_BUCKET=pixelperfectui-profile-images

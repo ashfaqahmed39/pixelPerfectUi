@@ -47,19 +47,19 @@
 - `auth_endpoints.py` (existing) - Authentication
 - `websocket.py` (existing) - Real-time updates
 
-### 10. Admin Management + Separate Admin Frontend ✅
+### 10. Admin Management + Integrated Admin Frontend ✅
 - ✅ Added `admin_endpoints.py` with admin-only user lifecycle APIs
 - ✅ Added role-based guard (`admin` / `user`) for protected admin actions
 - ✅ Added user quota fields and enforcement for comparison usage limits
-- ✅ Added standalone `admin-panel/` React app with protected routes and user management UI
-- ✅ Integrated `admin-panel` service in Docker Compose
+- ✅ Added integrated `frontend/src/admin` React routes with protected routes and user management UI
+- ✅ Admin panel is served by the main frontend at `/admin`; no separate Docker service is required
 
 ### 11. Report Formatter Environment Documentation ✅
 - ✅ Documented report formatter env configuration in setup docs
 
 ### 13. DB-Backed Runtime Settings ✅
 - ✅ Added `system_configs` persistence for runtime settings
-- ✅ Admin panel settings can update free signup comparisons and Figma cooldown seconds
+- ✅ Admin panel settings can update free signup comparisons, admin bootstrap limit, Figma cooldown seconds, and max issue previews
 - ✅ Signup and formatter flows now read runtime config from backend DB
 
 ### 12. Advanced Comparison UX Documentation ✅
@@ -67,6 +67,11 @@
 - ✅ Documented login script injection before website capture
 - ✅ Documented selector-based component screenshot capture
 - ✅ Documented CSV issue export in report views
+
+### 14. App Capture + Local Helper Documentation ✅
+- ✅ Documented Local Device Helper app capture for Android/iOS
+- ✅ Documented System Android session capture flow
+- ✅ Documented `/api/v1/app/local/*` and `/api/v1/app/system/*` endpoints
 
 ### 5. Background Tasks Separation
 - ✅ Created `app/tasks/` directory

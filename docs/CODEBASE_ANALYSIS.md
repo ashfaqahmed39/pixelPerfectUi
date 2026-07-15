@@ -10,10 +10,13 @@ figma-website-diff/
 │   │   │   ├── endpoints.py    # Main API routes (comparison, history, OAuth)
 │   │   │   ├── auth_endpoints.py # Authentication routes
 │   │   │   └── websocket.py    # WebSocket for real-time progress
+│   │   ├── db/
+│   │   │   ├── models.py       # SQLAlchemy models
+│   │   │   ├── repositories.py # Repository layer
+│   │   │   └── base.py         # PostgreSQL session setup
 │   │   ├── models/
-│   │   │   ├── database.py     # SQLite database operations
 │   │   │   ├── schemas.py      # Pydantic models/DTOs
-│   │   │   └── user.py         # User model
+│   │   │   └── user.py         # User DTO/model helpers
 │   │   ├── services/
 │   │   │   ├── auth.py         # JWT authentication
 │   │   │   ├── comparator.py   # UI comparison logic
@@ -26,7 +29,7 @@ figma-website-diff/
 │   │   ├── utils/
 │   │   ├── config.py           # App configuration
 │   │   └── main.py             # FastAPI app entry point
-│   ├── data/                   # SQLite DB & token storage
+│   ├── data/                   # Development token/cache files
 │   ├── outputs/                # Generated reports
 │   └── requirements.txt
 │
@@ -48,13 +51,15 @@ figma-website-diff/
 │   ├── package.json
 │   └── vite.config.ts
 │
-├── admin-panel/                # Separate React + TypeScript Admin App
-│   ├── src/
-│   │   ├── pages/              # Admin login, dashboard, users
-│   │   ├── components/         # Layout, table, modals, states
-│   │   ├── services/           # API service layer
-│   │   └── context/            # Auth state + protected routes
-│   └── vite.config.ts
+│   │   ├── admin/              # Integrated Admin App served at /admin
+│   │   │   ├── pages/          # Admin login, dashboard, users, settings
+│   │   │   ├── components/     # Layout, table, modals, states
+│   │   │   ├── services/       # API service layer
+│   │   │   └── context/        # Auth state + protected routes
+│
+├── local-daemon/               # Standalone Local Device Helper
+│   ├── src/server.js           # Android/iOS local helper API
+│   └── scripts/                # OS background helper installers
 │
 └── docker-compose.yml          # Docker orchestration
 ```
@@ -105,9 +110,9 @@ figma-website-diff/
 │  ┌───────────────────────────┴───────────────────────────────┐ │
 │  │                      Data Layer                            │ │
 │  │  ┌─────────────┐  ┌─────────────┐  ┌───────────────────┐  │ │
-│  │  │   SQLite    │  │Token Storage│  │   File System     │  │ │
-│  │  │ (users,     │  │ (OAuth)     │  │ (screenshots,     │  │ │
-│  │  │ comparisons)│  │             │  │  reports)         │  │ │
+│  │  │ PostgreSQL  │  │Token Storage│  │   File System     │  │ │
+│  │  │ (users, jobs,│ │ (OAuth)     │  │ (screenshots,     │  │ │
+│  │  │ config)     │  │             │  │  reports/uploads) │  │ │
 │  │  └─────────────┘  └─────────────┘  └───────────────────┘  │ │
 │  └───────────────────────────────────────────────────────────┘ │
 └─────────────────────────────────────────────────────────────────┘
@@ -130,10 +135,10 @@ User → AuthPage → POST /auth/signup/request-otp → Email OTP
                 → POST /auth/signup/verify-otp → JWT Token → AuthContext
                 → POST /auth/login → JWT Token → AuthContext
 
-Admin → Admin Login Page (/admin-panel)
+Admin → Admin Login Page (/admin/login)
       → POST /auth/login
       → GET /auth/me (role must be admin)
-      → Protected admin routes (/dashboard, /users)
+      → Protected admin routes (/admin/dashboard, /admin/users, /admin/settings)
 ```
 
 ### 3.4 Admin User Management Flow
@@ -163,6 +168,7 @@ Admin UI → /api/v1/admin/users (GET/POST)
 - Authenticated capture: login_script executes Playwright steps before screenshot
 - Selector capture: screenshot_mode=component + component_selector for component-level capture
 - CSV download: issue list export from frontend report components
+- App capture: Local Device Helper and System Android flows provide screenshots for app comparison
 
 ### 3.6 System Config Flow (Admin-Managed)
 ```
@@ -170,6 +176,7 @@ Admin Settings UI -> GET/PUT /api/v1/admin/config
                   -> backend service reads/writes system_configs table
 Signup flow -> auth.register_user() reads free_comparisons_for_new_user from DB config
 Cooldown flow -> compare endpoints read figma_request_cooldown_seconds from DB config
+Report flow -> report generator reads max_issue_previews from DB config
 ```
 ```
 ```
@@ -193,7 +200,7 @@ User → FigmaOAuth component → GET /oauth/authorize → Figma Login
 | `UIComparator` | PIL, OpenCV | Difference detection |
 | `ReportGenerator` | Jinja2 | HTML reports |
 | `PDFGenerator` | ReportLab | PDF reports |
-| `database.py` | SQLite | User/comparison persistence |
+| `repositories.py` / `db/models.py` | PostgreSQL + SQLAlchemy | User/comparison/job/system config persistence |
 | `AuthContext.tsx` | axios | Frontend auth state |
 
 ---
@@ -238,9 +245,8 @@ User → FigmaOAuth component → GET /oauth/authorize → Figma Login
    - `FigmaExtractor` uses `requests` (blocking)
    - Should use `httpx` async
 
-8. **No Database Migrations**
-   - Schema changes done via `ALTER TABLE` with try/except
-   - Should use Alembic
+8. ~~**No Database Migrations**~~ ✅ **ADDRESSED**
+   - Alembic setup exists for PostgreSQL schema control
 
 ### 🟢 Minor Issues
 
@@ -401,7 +407,7 @@ User → FigmaOAuth component → GET /oauth/authorize → Figma Login
 |-------|------------|
 | Frontend | React 18, TypeScript, Vite, TailwindCSS |
 | Backend | FastAPI, Python 3.11+, Pydantic |
-| Database | SQLite (dev), PostgreSQL (prod recommended) |
+| Database | PostgreSQL with SQLAlchemy repositories |
 | Browser Automation | Playwright |
 | Image Processing | Pillow, OpenCV |
 | PDF Generation | ReportLab |
@@ -411,4 +417,4 @@ User → FigmaOAuth component → GET /oauth/authorize → Figma Login
 
 ---
 
-*Generated: December 2024*
+*Updated: July 2026*

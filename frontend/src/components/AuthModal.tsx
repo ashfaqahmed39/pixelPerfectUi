@@ -15,8 +15,10 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [fullName, setFullName] = useState('')
+  const [otp, setOtp] = useState('')
+  const [signupOtpRequested, setSignupOtpRequested] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
-  const { login, signup } = useAuth()
+  const { login, requestSignupOTP, verifySignupOTP } = useAuth()
 
   if (!isOpen) return null
 
@@ -24,6 +26,8 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
     setEmail('')
     setPassword('')
     setFullName('')
+    setOtp('')
+    setSignupOtpRequested(false)
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -34,12 +38,21 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
       if (activeTab === 'login') {
         await login(email, password)
         toast.success('Welcome back!')
-      } else {
-        await signup(email, password, fullName || undefined)
-        toast.success('Account created successfully!')
+        resetForm()
+        onClose()
+        return
       }
-      resetForm()
-      onClose()
+
+      if (signupOtpRequested) {
+        await verifySignupOTP(email, otp)
+        toast.success('Account created successfully!')
+        resetForm()
+        onClose()
+      } else {
+        const { expiresInMinutes } = await requestSignupOTP(email, password, fullName || undefined)
+        setSignupOtpRequested(true)
+        toast.success(`Verification code sent. It expires in ${expiresInMinutes} minutes.`)
+      }
     } catch (error: any) {
       const message = error.response?.data?.detail || 'An error occurred'
       toast.error(message)
@@ -158,6 +171,22 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
             )}
           </div>
 
+          {activeTab === 'signup' && signupOtpRequested && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Verification Code
+              </label>
+              <input
+                type="text"
+                value={otp}
+                onChange={(e) => setOtp(e.target.value)}
+                placeholder="Enter OTP"
+                required
+                className="w-full px-4 py-3 border-2 border-gray-200 rounded-lg focus:outline-none focus:border-primary-500 transition-colors"
+              />
+            </div>
+          )}
+
           <button
             type="submit"
             disabled={isLoading}
@@ -166,10 +195,10 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
             {isLoading ? (
               <>
                 <Loader2 className="w-5 h-5 animate-spin" />
-                {activeTab === 'login' ? 'Signing in...' : 'Creating account...'}
+                {activeTab === 'login' ? 'Signing in...' : signupOtpRequested ? 'Verifying...' : 'Sending code...'}
               </>
             ) : (
-              activeTab === 'login' ? 'Sign In' : 'Create Account'
+              activeTab === 'login' ? 'Sign In' : signupOtpRequested ? 'Verify Code' : 'Create Account'
             )}
           </button>
 

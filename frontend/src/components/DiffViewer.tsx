@@ -106,9 +106,10 @@ interface DiffViewerProps {
   onFilterChange?: (filter: 'all' | 'critical' | 'warning' | 'info' | 'ignored') => void
   ignoredDifferenceIds?: Set<string>
   onToggleIgnore?: (differenceId: string) => void
+  targetLabel?: string
 }
 
-export default function DiffViewer({ differences, activeFilter, onFilterChange, ignoredDifferenceIds, onToggleIgnore }: DiffViewerProps) {
+export default function DiffViewer({ differences, activeFilter, onFilterChange, ignoredDifferenceIds, onToggleIgnore, targetLabel = 'Website' }: DiffViewerProps) {
   const [internalFilter, setInternalFilter] = useState<'all' | 'critical' | 'warning' | 'info' | 'ignored'>('all')
   const [typeFilter, setTypeFilter] = useState<string>('all')
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
@@ -507,7 +508,7 @@ export default function DiffViewer({ differences, activeFilter, onFilterChange, 
                           )}
                         </div>
                         <div>
-                          <p className="text-xs text-gray-500 mb-1">Website (marked)</p>
+                          <p className="text-xs text-gray-500 mb-1">{targetLabel} (marked)</p>
                           {diff.website_crop_image_url || diff.website_marker_image_url ? (
                             <a href={diff.website_marker_image_url || diff.website_crop_image_url} target="_blank" rel="noreferrer">
                               <img

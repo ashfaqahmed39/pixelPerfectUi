@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { Play, Figma, Globe, Settings, Clock, Sparkles, Palette, Ruler, Type, ChevronDown, ChevronUp, Zap, Info, GitCompareArrows } from 'lucide-react'
+import { Play, Figma, Globe, Settings, Clock, Sparkles, Palette, Ruler, Type, ChevronDown, ChevronUp, Zap, Info, GitCompareArrows, Smartphone, Monitor, Camera, RefreshCw, Apple, CheckCircle2, Upload, KeyRound, Download, Copy } from 'lucide-react'
 import { toast } from 'react-toastify'
 import axios from 'axios'
 import FigmaOAuth from './FigmaOAuth'
@@ -10,12 +10,17 @@ interface CachedFormData {
   figmaToken: string
   figmaNodeId?: string
   websiteUrl: string
+  implementationTarget?: ImplementationTarget
+  implementationSource?: 'website_url' | 'website_upload' | 'app_capture' | 'app_upload'
   viewportWidth: string
   viewportHeight: string
   comparisonMode: string
   screenshotMode?: 'fullpage' | 'component'
   componentSelector?: string
   loginScript?: string
+  uploadedFigmaStatusBarHeight?: string
+  cropFigmaStatusBar?: boolean
+  figmaStatusBarHeight?: string
 }
 
 interface ComparisonFormProps {
@@ -24,14 +29,136 @@ interface ComparisonFormProps {
   onShowHistory?: () => void
 }
 
+interface ComparisonFormDefaults {
+  default_figma_source: 'link' | 'upload'
+  default_implementation_target: ImplementationTarget
+  show_crop_screenshot_controls: boolean
+  show_crop_figma_status_bar_control: boolean
+}
+
 const COMPONENT_SELECTOR_SUGGESTION_KEY = 'pixel_perfect_component_selector_suggestion'
 const LAST_FIGMA_TOKEN_KEY = 'pixel_perfect_last_figma_token'
 const LAST_LOGIN_SCRIPT_KEY = 'pixel_perfect_last_login_script'
 const LAST_LOGIN_ENABLED_KEY = 'pixel_perfect_last_login_enabled'
 const LAST_COMPONENT_SELECTOR_KEY = 'pixel_perfect_last_component_selector'
 const WEBSITE_URL_HISTORY_KEY = 'pixel_perfect_website_url_history'
+const APP_IDENTIFIER_HISTORY_KEY = 'pixel_perfect_app_identifier_history'
+const FIGMA_UPLOAD_HISTORY_KEY = 'pixel_perfect_figma_upload_history'
 const PRICING_REDIRECT_URL = 'http://localhost:5173/#pricing'
 const FORCE_REFRESH_COOLDOWN_PREFIX = 'pixel_perfect_force_refresh_cooldown_'
+const CONFIGURED_LOCAL_DAEMON_URL = import.meta.env.VITE_LOCAL_DAEMON_URL || ''
+const BROWSER_LOCAL_DAEMON_URLS = Array.from(new Set([
+  CONFIGURED_LOCAL_DAEMON_URL && !CONFIGURED_LOCAL_DAEMON_URL.startsWith('/') ? CONFIGURED_LOCAL_DAEMON_URL : '',
+  'http://127.0.0.1:8765',
+  'http://localhost:8765',
+].filter(Boolean))) as string[]
+
+const isLoopbackFrontendHost = () => ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname)
+
+const getLocalDaemonCandidates = () => isLoopbackFrontendHost()
+  ? Array.from(new Set([...BROWSER_LOCAL_DAEMON_URLS, CONFIGURED_LOCAL_DAEMON_URL, '/local-daemon'].filter(Boolean)))
+  : BROWSER_LOCAL_DAEMON_URLS
+
+type ImplementationTarget = 'website' | 'app'
+type AppInputMode = 'capture' | 'upload'
+type AppPlatform = 'android' | 'ios'
+type AppCaptureSource = 'local' | 'system'
+type AppSource = 'upload' | 'installed'
+
+type UploadedImageAsset = {
+  file_id: string
+  filename: string
+  upload_path: string
+  relative_path: string
+  file_type: string
+  source_signature?: string
+}
+
+interface AppDevice {
+  id: string
+  name: string
+  platform: AppPlatform | string
+  width?: number
+  height?: number
+  density?: number
+  densityDpi?: number
+  state?: string
+}
+
+interface LocalDaemonDeviceDiagnostics {
+  status?: string
+  detail?: string
+  command?: string
+}
+
+interface LocalDaemonDiagnostics {
+  adb?: {
+    available?: boolean
+    command?: string
+    devicesOutput?: string
+  }
+}
+
+interface UploadedAsset {
+  file_id: string
+  filename: string
+  upload_path: string
+  relative_path: string
+  file_type: string
+}
+
+interface SystemAndroidSession {
+  id: string
+  status: string
+  device_id: string
+  stream_url?: string
+  width: number
+  height: number
+  package_name?: string
+  last_error?: string
+}
+
+interface SystemAndroidImage {
+  preset_id: string
+  width: number
+  height: number
+  image: string
+  status: 'not-installed' | 'installing' | 'installed' | 'failed' | string
+  installed: boolean
+  preinstalled?: boolean
+  error?: string
+}
+
+const SYSTEM_ANDROID_PRESETS: AppDevice[] = [
+  { id: 'android-375', name: 'Android 375', platform: 'android', width: 375, height: 812 },
+  { id: 'android-393', name: 'Android 393', platform: 'android', width: 393, height: 852 },
+  { id: 'android-412', name: 'Android 412', platform: 'android', width: 412, height: 915 },
+  { id: 'android-430', name: 'Android 430', platform: 'android', width: 430, height: 932 },
+]
+
+const getStoredAppIdentifierHistory = (): string[] => {
+  try {
+    const raw = localStorage.getItem(APP_IDENTIFIER_HISTORY_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.map((value) => (typeof value === 'string' ? value.trim() : '')).filter(Boolean).slice(0, 20)
+  } catch {
+    return []
+  }
+}
+
+const saveAppIdentifierHistory = (identifier: string): string[] => {
+  const normalized = identifier.trim()
+  if (!normalized) return getStoredAppIdentifierHistory()
+  const next = [normalized, ...getStoredAppIdentifierHistory().filter((value) => value !== normalized)].slice(0, 20)
+  try {
+    localStorage.setItem(APP_IDENTIFIER_HISTORY_KEY, JSON.stringify(next))
+  } catch {
+    // Ignore localStorage failures silently.
+  }
+  return next
+}
 
 const hashTokenForStorage = (token: string): string => {
   let hash = 0
@@ -218,6 +345,41 @@ const getStoredWebsiteUrlHistory = (): string[] => {
   }
 }
 
+const getFigmaUploadHistoryKey = (asset: UploadedImageAsset): string => {
+  return asset.source_signature || asset.file_id || asset.relative_path || asset.upload_path || asset.filename
+}
+
+const normalizeFigmaUploadHistory = (items: UploadedImageAsset[]): UploadedImageAsset[] => {
+  const seen = new Set<string>()
+  return items.filter((item) => {
+    if (!item || !item.filename) return false
+    const key = getFigmaUploadHistoryKey(item)
+    if (!key || seen.has(key)) return false
+    seen.add(key)
+    return true
+  }).slice(0, 10)
+}
+
+const getStoredFigmaUploadHistory = (): UploadedImageAsset[] => {
+  try {
+    const raw = localStorage.getItem(FIGMA_UPLOAD_HISTORY_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return normalizeFigmaUploadHistory(parsed as UploadedImageAsset[])
+  } catch {
+    return []
+  }
+}
+
+const saveStoredFigmaUploadHistory = (items: UploadedImageAsset[]) => {
+  try {
+    localStorage.setItem(FIGMA_UPLOAD_HISTORY_KEY, JSON.stringify(normalizeFigmaUploadHistory(items)))
+  } catch {
+    // Ignore storage failures; upload itself is already complete.
+  }
+}
+
 interface SelectorSuggestionPayload {
   selector: string
   autoRetry?: boolean
@@ -249,14 +411,11 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   const [autoRetrySelector, setAutoRetrySelector] = useState('')
 
   const [figmaSource, setFigmaSource] = useState<'link' | 'upload'>('link')
-  const [uploadedImage, setUploadedImage] = useState<{
-    file_id: string
-    filename: string
-    upload_path: string
-    relative_path: string
-    file_type: string
-  } | null>(null)
+  const [uploadedImage, setUploadedImage] = useState<UploadedImageAsset | null>(null)
   const [uploadingImage, setUploadingImage] = useState(false)
+  const [showUploadedFigmaPreview, setShowUploadedFigmaPreview] = useState(false)
+  const [figmaUploadHistory, setFigmaUploadHistory] = useState<UploadedImageAsset[]>([])
+  const [pendingFigmaHistorySelection, setPendingFigmaHistorySelection] = useState<UploadedImageAsset | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [websiteSource, setWebsiteSource] = useState<'url' | 'upload'>('url')
@@ -268,7 +427,44 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
     file_type: string
   } | null>(null)
   const [uploadingWebsiteImage, setUploadingWebsiteImage] = useState(false)
+  const [showUploadedWebsitePreview, setShowUploadedWebsitePreview] = useState(false)
   const websiteFileInputRef = useRef<HTMLInputElement>(null)
+  const [implementationTarget, setImplementationTarget] = useState<ImplementationTarget>('website')
+  const [appInputMode, setAppInputMode] = useState<AppInputMode>('capture')
+  const [appPlatform, setAppPlatform] = useState<AppPlatform>('android')
+  const [appCaptureSource, setAppCaptureSource] = useState<AppCaptureSource>('local')
+  const [appSource, setAppSource] = useState<AppSource>('upload')
+  const [appDevices, setAppDevices] = useState<AppDevice[]>([])
+  const [selectedAppDevice, setSelectedAppDevice] = useState('')
+  const [systemDevicePreset, setSystemDevicePreset] = useState('android-375')
+  const [customSystemWidth, setCustomSystemWidth] = useState('375')
+  const [customSystemHeight, setCustomSystemHeight] = useState('812')
+  const [appIdentifier, setAppIdentifier] = useState('')
+  const [appIdentifierHistory, setAppIdentifierHistory] = useState<string[]>(getStoredAppIdentifierHistory())
+  const [appBuildFile, setAppBuildFile] = useState<File | null>(null)
+  const [appCapturedImage, setAppCapturedImage] = useState<UploadedAsset | null>(null)
+  const [uploadedAppImage, setUploadedAppImage] = useState<UploadedAsset | null>(null)
+  const [uploadingAppImage, setUploadingAppImage] = useState(false)
+  const [uploadedFigmaStatusBarHeight, setUploadedFigmaStatusBarHeight] = useState(cachedData?.uploadedFigmaStatusBarHeight || '44')
+  const [cropFigmaStatusBar, setCropFigmaStatusBar] = useState(Boolean(cachedData?.cropFigmaStatusBar))
+  const [figmaStatusBarHeight, setFigmaStatusBarHeight] = useState(cachedData?.figmaStatusBarHeight || '44')
+  const [excludeTopSystemBar, setExcludeTopSystemBar] = useState(false)
+  const [excludeBottomSystemBar, setExcludeBottomSystemBar] = useState(false)
+  const [showCropScreenshotControls, setShowCropScreenshotControls] = useState(false)
+  const [showCropFigmaStatusBarControl, setShowCropFigmaStatusBarControl] = useState(false)
+  const [appActionLoading, setAppActionLoading] = useState(false)
+  const [appScrollCaptureLoading, setAppScrollCaptureLoading] = useState(false)
+  const [localDaemonReady, setLocalDaemonReady] = useState(false)
+  const [localDaemonUrl, setLocalDaemonUrl] = useState('')
+  const [localDaemonDiagnostics, setLocalDaemonDiagnostics] = useState<LocalDaemonDiagnostics | null>(null)
+  const [systemAndroidSession, setSystemAndroidSession] = useState<SystemAndroidSession | null>(null)
+  const [systemAndroidImages, setSystemAndroidImages] = useState<SystemAndroidImage[]>([])
+  const [systemImageLoading, setSystemImageLoading] = useState(false)
+  const [showSystemDevicePopup, setShowSystemDevicePopup] = useState(false)
+  const [showAppScreenshotPreview, setShowAppScreenshotPreview] = useState(false)
+  const [showUploadedAppPreview, setShowUploadedAppPreview] = useState(false)
+  const appBuildInputRef = useRef<HTMLInputElement>(null)
+  const appUploadInputRef = useRef<HTMLInputElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const cooldownStatusRequestRef = useRef(0)
 
@@ -297,6 +493,39 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   const remainingComparisons = Math.max((user?.remaining_comparisons ?? (comparisonLimit - comparisonUsed)), 0)
   const isComparisonLocked = Boolean(user && user.role !== 'admin' && remainingComparisons <= 0)
   const isFreePlanUser = Boolean(user && user.role !== 'admin' && comparisonLimit <= 5)
+  const isLocalAppCaptureSource = appCaptureSource === 'local'
+  const isSystemAppCaptureSource = appCaptureSource === 'system'
+  const parsedUploadedFigmaStatusBarHeight = Number(uploadedFigmaStatusBarHeight)
+  const activeUploadedFigmaStatusBarHeight = Number.isFinite(parsedUploadedFigmaStatusBarHeight)
+    ? Math.max(0, Math.min(200, parsedUploadedFigmaStatusBarHeight))
+    : 44
+  const parsedFigmaStatusBarHeight = Number(figmaStatusBarHeight)
+  const activeFigmaStatusBarHeight = Number.isFinite(parsedFigmaStatusBarHeight)
+    ? Math.max(0, Math.min(200, parsedFigmaStatusBarHeight))
+    : 44
+
+  const getLocalDaemonUrls = () => Array.from(new Set([localDaemonUrl, ...getLocalDaemonCandidates()].filter(Boolean)))
+
+  const probeLocalDaemon = async (): Promise<string> => {
+    let lastError: any = null
+    for (const url of getLocalDaemonUrls()) {
+      try {
+        await axios.get(`${url}/health`, { timeout: 5000 })
+        setLocalDaemonUrl(url)
+        return url
+      } catch (error: any) {
+        lastError = error
+      }
+    }
+    throw lastError
+  }
+
+  const getActiveLocalDaemonUrl = async (): Promise<string> => {
+    return localDaemonUrl || await probeLocalDaemon()
+  }
+  const isSystemSessionReady = systemAndroidSession?.status === 'ready'
+  const selectedSystemImage = systemAndroidImages.find((image) => image.preset_id === systemDevicePreset)
+  const isSelectedSystemImageInstalled = Boolean(selectedSystemImage?.installed || selectedSystemImage?.status === 'installed')
 
   const redirectToPricing = () => {
     window.location.href = PRICING_REDIRECT_URL
@@ -341,13 +570,16 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
         headers: { 'Content-Type': 'multipart/form-data' },
       })
 
-      setUploadedImage({
+      const asset = {
         file_id: res.data.file_id,
         filename: res.data.filename,
         upload_path: res.data.upload_path,
         relative_path: res.data.relative_path,
         file_type: res.data.file_type,
-      })
+        source_signature: `${file.name}:${file.size}:${file.lastModified}`,
+      }
+      setUploadedImage(asset)
+      updateFigmaUploadHistory(asset)
       toast.success('Image uploaded successfully')
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || 'Upload failed')
@@ -359,6 +591,39 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
 
   const clearUploadedImage = () => {
     setUploadedImage(null)
+    setShowUploadedFigmaPreview(false)
+  }
+
+  const updateFigmaUploadHistory = (asset: UploadedImageAsset) => {
+    setFigmaUploadHistory((prev) => {
+      const key = getFigmaUploadHistoryKey(asset)
+      const next = normalizeFigmaUploadHistory([asset, ...prev.filter((item) => getFigmaUploadHistoryKey(item) !== key)])
+      saveStoredFigmaUploadHistory(next)
+      return next
+    })
+  }
+
+  const selectFigmaHistoryImage = (asset: UploadedImageAsset) => {
+    setUploadedImage(asset)
+    setPendingFigmaHistorySelection(null)
+    updateFigmaUploadHistory(asset)
+  }
+
+  const handleFigmaHistorySelect = (asset: UploadedImageAsset) => {
+    if (uploadedImage && getFigmaUploadHistoryKey(uploadedImage) !== getFigmaUploadHistoryKey(asset)) {
+      setPendingFigmaHistorySelection(asset)
+      return
+    }
+    selectFigmaHistoryImage(asset)
+  }
+
+  const copyCommand = async (command: string) => {
+    try {
+      await navigator.clipboard.writeText(command)
+      toast.success('Command copied')
+    } catch {
+      toast.error('Copy failed')
+    }
   }
 
   const handleWebsiteImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -407,6 +672,450 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
 
   const clearUploadedWebsiteImage = () => {
     setUploadedWebsiteImage(null)
+    setShowUploadedWebsitePreview(false)
+  }
+
+  const handleAppImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/svg+xml']
+    const allowedExt = ['.png', '.jpg', '.jpeg', '.svg']
+    const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
+
+    if (!allowedTypes.includes(file.type) || !allowedExt.includes(ext)) {
+      toast.error('Please upload PNG, JPG, JPEG or SVG only')
+      return
+    }
+
+    if (file.size > 50 * 1024 * 1024) {
+      toast.error('File size must be lower than 50MB')
+      return
+    }
+
+    setUploadingAppImage(true)
+
+    const formData = new FormData()
+    formData.append('file', file)
+
+    try {
+      const res = await axios.post('/api/v1/upload/image', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+
+      setUploadedAppImage({
+        file_id: res.data.file_id,
+        filename: res.data.filename,
+        upload_path: res.data.upload_path,
+        relative_path: res.data.relative_path,
+        file_type: res.data.file_type,
+      })
+      toast.success('App screenshot uploaded successfully')
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Upload failed')
+    } finally {
+      setUploadingAppImage(false)
+      if (appUploadInputRef.current) appUploadInputRef.current.value = ''
+    }
+  }
+
+  const clearUploadedAppImage = () => {
+    setUploadedAppImage(null)
+    setShowUploadedAppPreview(false)
+  }
+
+  const uploadScreenshotBlob = async (blob: Blob, filename: string): Promise<UploadedAsset> => {
+    const file = new File([blob], filename, { type: 'image/png' })
+    const formData = new FormData()
+    formData.append('file', file)
+    const res = await axios.post('/api/v1/upload/image', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    return {
+      file_id: res.data.file_id,
+      filename: res.data.filename,
+      upload_path: res.data.upload_path,
+      relative_path: res.data.relative_path,
+      file_type: res.data.file_type,
+    }
+  }
+
+  const installViaLocalDaemon = async (formData: FormData) => {
+    const daemonUrl = await getActiveLocalDaemonUrl()
+    return axios.post(`${daemonUrl}/install`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 180000,
+    })
+  }
+
+  const launchViaLocalDaemon = async (identifier: string) => {
+    const daemonUrl = await getActiveLocalDaemonUrl()
+    const payload: { platform: AppPlatform; device_id: string; app_id?: string } = {
+      platform: appPlatform,
+      device_id: selectedAppDevice,
+    }
+    if (identifier) payload.app_id = identifier
+    return axios.post(`${daemonUrl}/launch`, payload)
+  }
+
+  const captureViaLocalDaemon = async (): Promise<UploadedAsset> => {
+    const daemonUrl = await getActiveLocalDaemonUrl()
+    const res = await axios.post(`${daemonUrl}/screenshot`, {
+      platform: appPlatform,
+      device_id: selectedAppDevice,
+    }, { responseType: 'blob', timeout: 60000 })
+    return uploadScreenshotBlob(res.data, `${appPlatform}-app-screenshot.png`)
+  }
+
+  const captureScrollViaLocalDaemon = async (): Promise<UploadedAsset> => {
+    const daemonUrl = await getActiveLocalDaemonUrl()
+    const res = await axios.post(`${daemonUrl}/screenshot`, {
+      platform: appPlatform,
+      device_id: selectedAppDevice,
+      mode: 'scroll',
+    }, { responseType: 'blob', timeout: 300000 })
+    return uploadScreenshotBlob(res.data, `${appPlatform}-full-page-screenshot.png`)
+  }
+
+  const loadSystemImages = async () => {
+    try {
+      const res = await axios.get('/api/v1/app/system/images', { timeout: 30000 })
+      setSystemAndroidImages(res.data.images || [])
+      return res.data.images || []
+    } catch (error: any) {
+      toast.error(error?.response?.data?.detail || 'Failed to load system device images')
+      return []
+    }
+  }
+
+  const pollSystemImage = async (presetId: string) => {
+    for (let attempt = 0; attempt < 240; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5000))
+      const images = await loadSystemImages()
+      const image = images.find((item: SystemAndroidImage) => item.preset_id === presetId)
+      if (image?.status === 'installed' || image?.installed) {
+        toast.success('Device image installed')
+        return
+      }
+      if (image?.status === 'failed') {
+        toast.error(image.error || 'Device image install failed')
+        return
+      }
+    }
+    toast.error('Device image is still installing. Check status again later.')
+  }
+
+  const installSystemDeviceImage = async () => {
+    setSystemImageLoading(true)
+    try {
+      const res = await axios.post('/api/v1/app/system/images/install', { preset_id: systemDevicePreset }, { timeout: 30000 })
+      await loadSystemImages()
+      if (res.data.image?.status === 'installed') {
+        toast.success('Device image installed')
+      } else {
+        toast.info('Device image install started')
+        pollSystemImage(systemDevicePreset)
+      }
+    } catch (error: any) {
+      toast.error(error?.response?.data?.detail || 'Failed to install device image')
+    } finally {
+      setSystemImageLoading(false)
+    }
+  }
+
+  const pollSystemSession = async (sessionId: string) => {
+    for (let attempt = 0; attempt < 240; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5000))
+      try {
+        const res = await axios.get(`/api/v1/app/system/session/${sessionId}`, { timeout: 30000 })
+        const session = res.data.session as SystemAndroidSession
+        setSystemAndroidSession(session)
+        setSelectedAppDevice(session?.device_id || '')
+        if (session?.status === 'ready') {
+          toast.success('System device is ready')
+          return
+        }
+        if (session?.status === 'failed') {
+          toast.error('System device failed to start')
+          return
+        }
+      } catch (error: any) {
+        toast.error(error?.response?.data?.detail || 'Failed to check system device status')
+        return
+      }
+    }
+    toast.error('System device is still starting. Try refreshing session status later.')
+  }
+
+  const startSystemDevice = async () => {
+    if (!isSelectedSystemImageInstalled) {
+      toast.error('Install this device image first')
+      return
+    }
+    setAppActionLoading(true)
+    try {
+      const preset = SYSTEM_ANDROID_PRESETS.find((item) => item.id === systemDevicePreset)
+      const width = preset?.width || Number(customSystemWidth) || 375
+      const height = preset?.height || Number(customSystemHeight) || 812
+      const res = await axios.post('/api/v1/app/system/session/start', {
+        preset_id: systemDevicePreset,
+        width,
+        height,
+      }, { timeout: 240000 })
+      setSystemAndroidSession(res.data.session)
+      setSelectedAppDevice(res.data.session?.device_id || '')
+      if (res.data.session?.status === 'ready') {
+        toast.success(`System device ready (${width} x ${height})`)
+      } else {
+        toast.info(`System device is starting (${res.data.session?.status || 'starting'})`)
+        pollSystemSession(res.data.session.id)
+      }
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to start system device')
+    } finally {
+      setAppActionLoading(false)
+    }
+  }
+
+  const getUploadedAssetUrl = (asset: UploadedAsset | null): string => {
+    if (!asset) return ''
+    const value = asset.relative_path || asset.upload_path || ''
+    if (!value) return ''
+    if (/^https?:\/\//i.test(value) || value.startsWith('/')) return value
+    return `/${value}`
+  }
+
+  const getLocalDaemonErrorMessage = (error: any): string => {
+    if (error?.response?.data?.detail) return error.response.data.detail
+    if (error?.code === 'ERR_NETWORK') return 'Local Device Helper is not running on this computer. Start the helper, then click Connect again.'
+    if (error?.code === 'ECONNABORTED') return 'Local Device Helper did not respond in time. Wait for the simulator to finish starting, then click Connect again.'
+    return 'Local Device Helper is not reachable on this computer.'
+  }
+
+  const getNoDeviceMessage = (diagnostics?: LocalDaemonDeviceDiagnostics): string => {
+    if (diagnostics?.status === 'adb_not_found') return 'Android SDK platform-tools adb was not found on this computer.'
+    if (diagnostics?.status === 'xcrun_not_available') return 'Xcode command line tools xcrun was not found on this computer.'
+    if (diagnostics?.detail) return diagnostics.detail
+    return appPlatform === 'android'
+      ? 'No Android emulator or USB device is visible to adb on this computer.'
+      : 'No iOS simulator is available on this computer.'
+  }
+
+  const loadLocalDaemonDiagnostics = async (daemonUrl = localDaemonUrl) => {
+    if (!daemonUrl) return null
+    try {
+      const res = await axios.get(`${daemonUrl}/diagnostics`, { timeout: 10000 })
+      setLocalDaemonDiagnostics(res.data)
+      return res.data as LocalDaemonDiagnostics
+    } catch {
+      setLocalDaemonDiagnostics(null)
+      return null
+    }
+  }
+
+  const checkLocalDaemon = async () => {
+    setAppActionLoading(true)
+    try {
+      const activeLocalDaemonUrl = await probeLocalDaemon()
+      await loadLocalDaemonDiagnostics(activeLocalDaemonUrl)
+      const devices = await loadAppDevices('local', activeLocalDaemonUrl, false, true)
+      if (!devices.length) {
+        setLocalDaemonReady(false)
+        toast.warn(`Local helper is running, but ${getNoDeviceMessage({ detail: appPlatform === 'android' ? 'adb cannot see any Android device on this computer.' : 'no iOS simulator is available on this computer.' })}`)
+        return
+      }
+      setLocalDaemonReady(true)
+      toast.success('Local daemon connected')
+    } catch (error: any) {
+      setLocalDaemonReady(false)
+      toast.error(getLocalDaemonErrorMessage(error))
+    } finally {
+      setAppActionLoading(false)
+    }
+  }
+
+  const loadAppDevices = async (source: AppCaptureSource = appCaptureSource, daemonUrl = localDaemonUrl, showNoDeviceToast = true, throwOnError = false): Promise<AppDevice[]> => {
+    setAppActionLoading(true)
+    try {
+      if (source === 'local') {
+        const res = await axios.get(`${daemonUrl}/devices`, { params: { platform: appPlatform }, timeout: appPlatform === 'ios' ? 30000 : 10000 })
+        const devices = (res.data.devices || [])
+          .filter((device: AppDevice) => device.platform === appPlatform)
+          .sort((a: AppDevice, b: AppDevice) => appPlatform === 'ios' ? Number(b.state === 'Booted') - Number(a.state === 'Booted') : 0)
+        setAppDevices(devices)
+        setSelectedAppDevice(devices[0]?.id || '')
+        if (!devices.length && showNoDeviceToast) toast.info(getNoDeviceMessage(res.data.diagnostics?.[appPlatform]))
+        return devices
+      } else {
+        const res = await axios.get('/api/v1/app/system/devices')
+        const presets = res.data.presets || SYSTEM_ANDROID_PRESETS
+        setAppDevices(presets)
+        setSystemDevicePreset(presets[0]?.id || 'android-375')
+        return presets
+      }
+    } catch (err: any) {
+      if (throwOnError) throw err
+      toast.error(source === 'local' ? getLocalDaemonErrorMessage(err) : (err?.response?.data?.detail || 'Failed to load devices'))
+      return []
+    } finally {
+      setAppActionLoading(false)
+    }
+  }
+
+  const installAppBuild = async () => {
+    if (!appBuildFile) {
+      toast.error('Please choose a build file first')
+      return
+    }
+    if (appCaptureSource === 'local' && !selectedAppDevice) {
+      toast.error(`Connect a local ${appPlatform === 'android' ? 'Android device' : 'iOS simulator'} before installing the build.`)
+      return
+    }
+
+    setAppActionLoading(true)
+    try {
+      const formData = new FormData()
+      formData.append('file', appBuildFile)
+      let installedAppId = ''
+
+      if (appCaptureSource === 'local') {
+        formData.append('platform', appPlatform)
+        formData.append('device_id', selectedAppDevice)
+        const res = await installViaLocalDaemon(formData)
+        const detectedAppId = (res.data?.app_id || res.data?.package_name || res.data?.bundle_id || '').trim()
+        installedAppId = detectedAppId
+        if (detectedAppId) {
+          setAppIdentifier(detectedAppId)
+          setAppIdentifierHistory(saveAppIdentifierHistory(detectedAppId))
+        }
+      } else {
+        if (!isSystemSessionReady) {
+          toast.error('Start the system device first')
+          return
+        }
+        const res = await axios.post('/api/v1/app/system/session/install', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+          params: { session_id: systemAndroidSession.id, package_name: appIdentifier.trim() || undefined },
+          timeout: 180000,
+        })
+        const detectedAppId = (res.data?.app_id || res.data?.package_name || res.data?.app?.package_name || '').trim()
+        installedAppId = detectedAppId
+        if (detectedAppId) {
+          setAppIdentifier(detectedAppId)
+          setAppIdentifierHistory(saveAppIdentifierHistory(detectedAppId))
+        }
+        if (res.data?.session) setSystemAndroidSession(res.data.session)
+      }
+
+      toast.success('App installed')
+      if (appCaptureSource === 'local' && appPlatform === 'android' && !installedAppId) {
+        toast.info('Package name could not be auto-detected. Enter it once to launch this app.')
+      }
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to install app')
+    } finally {
+      setAppActionLoading(false)
+    }
+  }
+
+  const launchApp = async () => {
+    const identifier = appIdentifier.trim()
+    if (appCaptureSource === 'local' && !selectedAppDevice) {
+      toast.error(`Connect a local ${appPlatform === 'android' ? 'Android device' : 'iOS simulator'} before launching the app.`)
+      return
+    }
+    if (!identifier && appSource !== 'upload') {
+      toast.error(appPlatform === 'android' ? 'Enter Android package name' : 'Enter iOS bundle id')
+      return
+    }
+
+    setAppActionLoading(true)
+    try {
+      if (appCaptureSource === 'local') {
+        await launchViaLocalDaemon(identifier)
+      } else {
+        if (!isSystemSessionReady) {
+          toast.error('Start the system device first')
+          return
+        }
+        const res = await axios.post('/api/v1/app/system/session/launch', {
+          session_id: systemAndroidSession.id,
+          package_name: identifier || null,
+        })
+        if (res.data?.session) setSystemAndroidSession(res.data.session)
+      }
+
+      toast.success('App launched')
+      if (identifier) setAppIdentifierHistory(saveAppIdentifierHistory(identifier))
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to launch app')
+    } finally {
+      setAppActionLoading(false)
+    }
+  }
+
+  const captureAppScreenshot = async () => {
+    if (appCaptureSource === 'local' && !selectedAppDevice) {
+      toast.error(`Connect a local ${appPlatform === 'android' ? 'Android device' : 'iOS simulator'} before capturing a screenshot.`)
+      return
+    }
+    setAppActionLoading(true)
+    try {
+      let asset: UploadedAsset
+      if (appCaptureSource === 'local') {
+        asset = await captureViaLocalDaemon()
+      } else {
+        if (!isSystemSessionReady) {
+          toast.error('Start the system device first')
+          return
+        }
+        const res = await axios.post('/api/v1/app/system/session/capture', {
+          session_id: systemAndroidSession.id,
+        })
+        asset = {
+          file_id: res.data.file_id,
+          filename: res.data.filename,
+          upload_path: res.data.upload_path,
+          relative_path: res.data.relative_path,
+          file_type: res.data.file_type,
+        }
+        if (res.data?.session) setSystemAndroidSession(res.data.session)
+      }
+
+      setAppCapturedImage(asset)
+      toast.success('App screenshot captured')
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to capture screenshot')
+    } finally {
+      setAppActionLoading(false)
+    }
+  }
+
+  const captureAppScrollScreenshot = async () => {
+    if (!selectedAppDevice) {
+      toast.error(`Connect a local ${appPlatform === 'android' ? 'Android device' : 'iOS simulator'} before capturing a scroll screenshot.`)
+      return
+    }
+    setAppActionLoading(true)
+    setAppScrollCaptureLoading(true)
+    try {
+      const asset = await captureScrollViaLocalDaemon()
+      setAppCapturedImage(asset)
+      toast.success('Full-page screenshot captured')
+    } catch (err: any) {
+      let detail = err?.response?.data?.detail
+      if (!detail && err?.response?.data instanceof Blob) {
+        try {
+          detail = JSON.parse(await err.response.data.text())?.detail
+        } catch {
+          detail = ''
+        }
+      }
+      toast.error(detail || 'Failed to capture full-page screenshot')
+    } finally {
+      setAppScrollCaptureLoading(false)
+      setAppActionLoading(false)
+    }
   }
 
   // Auto-extract node ID when URL changes
@@ -421,6 +1130,10 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
     }
   }, [figmaUrl])
 
+  useEffect(() => {
+    setFigmaUploadHistory(getStoredFigmaUploadHistory())
+  }, [])
+
   // Restore cached data when it changes
   useEffect(() => {
     if (cachedData) {
@@ -431,6 +1144,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
       setViewportWidth(cachedData.viewportWidth)
       setViewportHeight(cachedData.viewportHeight)
       setComparisonMode(cachedData.comparisonMode)
+      setImplementationTarget(cachedData.implementationTarget || 'website')
       setScreenshotMode(cachedData.screenshotMode || 'fullpage')
       setComponentSelector(cachedData.componentSelector || getStoredComponentSelector())
       const restoredLoginScript = (cachedData.loginScript || '').trim()
@@ -438,8 +1152,59 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
       const finalScript = restoredLoginScript || fallbackScript
       setLoginScript(finalScript)
       setEnableLogin(false)
+      setCropFigmaStatusBar(Boolean(cachedData.cropFigmaStatusBar))
+      setFigmaStatusBarHeight(cachedData.figmaStatusBarHeight || '44')
     }
   }, [cachedData])
+
+  useEffect(() => {
+    const loadFormDefaults = async () => {
+      try {
+        const res = await axios.get<ComparisonFormDefaults>('/api/v1/comparison-form-defaults')
+        setShowCropScreenshotControls(Boolean(res.data.show_crop_screenshot_controls))
+        setShowCropFigmaStatusBarControl(Boolean(res.data.show_crop_figma_status_bar_control))
+
+        if (res.data.default_figma_source === 'link' || res.data.default_figma_source === 'upload') {
+          setFigmaSource(res.data.default_figma_source)
+        }
+        if (res.data.default_implementation_target === 'website' || res.data.default_implementation_target === 'app') {
+          setImplementationTarget(res.data.default_implementation_target)
+        }
+      } catch (err) {
+        console.warn('Failed to load comparison form defaults:', err)
+      }
+    }
+
+    void loadFormDefaults()
+  }, [cachedData])
+
+  useEffect(() => {
+    if (appPlatform === 'ios' && appCaptureSource === 'system') {
+      setAppCaptureSource('local')
+    }
+  }, [appPlatform, appCaptureSource])
+
+  useEffect(() => {
+    setAppCapturedImage(null)
+    setAppDevices([])
+    setSelectedAppDevice('')
+    setLocalDaemonReady(false)
+    setLocalDaemonDiagnostics(null)
+    setSystemAndroidSession(null)
+  }, [appPlatform, appCaptureSource])
+
+  useEffect(() => {
+    if (appCaptureSource === 'system') {
+      setSystemAndroidSession(null)
+      loadSystemImages()
+    }
+  }, [appCaptureSource, systemDevicePreset, customSystemWidth, customSystemHeight])
+
+  useEffect(() => {
+    if (showSystemDevicePopup) {
+      loadSystemImages()
+    }
+  }, [showSystemDevicePopup])
 
   const fetchRealtimeCooldownStatus = useCallback(async (): Promise<void> => {
     if (figmaSource !== 'link') {
@@ -574,18 +1339,29 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
       return
     }
 
-    if (websiteSource === 'url') {
-      if (!websiteUrl) {
-        toast.error('Please fill in the website URL')
-        return
-      }
-      if (screenshotMode === 'component' && !componentSelector.trim()) {
-        toast.error('Please provide a component selector')
-        return
+    if (implementationTarget === 'website') {
+      if (websiteSource === 'url') {
+        if (!websiteUrl) {
+          toast.error('Please fill in the website URL')
+          return
+        }
+        if (screenshotMode === 'component' && !componentSelector.trim()) {
+          toast.error('Please provide a component selector')
+          return
+        }
+      } else {
+        if (!uploadedWebsiteImage) {
+          toast.error('Please upload a website screenshot before starting comparison')
+          return
+        }
       }
     } else {
-      if (!uploadedWebsiteImage) {
-        toast.error('Please upload a website screenshot before starting comparison')
+      if (appInputMode === 'capture' && !appCapturedImage) {
+        toast.error('Capture an app screenshot before starting comparison')
+        return
+      }
+      if (appInputMode === 'upload' && !uploadedAppImage) {
+        toast.error('Please upload an app screenshot before starting comparison')
         return
       }
     }
@@ -602,6 +1378,10 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
         toast.error('Please upload a design image before starting comparison')
         return
       }
+    }
+
+    if (implementationTarget === 'website' && cropFigmaStatusBar) {
+      toast.warn('Crop Figma only applies for app comparisons. Continuing without that.')
     }
 
     setLoading(true)
@@ -660,7 +1440,13 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
       }
 
       let websiteInput: any
-      if (websiteSource === 'url') {
+      if (implementationTarget === 'app') {
+        const appImage = appInputMode === 'upload' ? uploadedAppImage : appCapturedImage
+        websiteInput = {
+          type: 'file',
+          value: appImage?.relative_path || appImage?.upload_path,
+        }
+      } else if (websiteSource === 'url') {
         websiteInput = {
           type: 'url',
           value: websiteUrl,
@@ -672,14 +1458,26 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
         }
       }
 
+      const selectedSystemPreset = SYSTEM_ANDROID_PRESETS.find((preset) => preset.id === systemDevicePreset)
+      const activeViewport = implementationTarget === 'app' && appCaptureSource === 'system'
+        ? {
+          width: selectedSystemPreset?.width || Number(customSystemWidth) || 375,
+          height: selectedSystemPreset?.height || Number(customSystemHeight) || 812,
+        }
+        : {
+          width: parseInt(viewportWidth),
+          height: parseInt(viewportHeight),
+        }
+
       const response = await axios.post('/api/v1/compare', {
         figma_input: figmaInput,
         website_input: websiteInput,
+        implementation_target: implementationTarget,
+        implementation_source: implementationTarget === 'app'
+          ? (appInputMode === 'upload' ? 'app_upload' : 'app_capture')
+          : (websiteSource === 'upload' ? 'website_upload' : 'website_url'),
         options: {
-          viewport: {
-            width: parseInt(viewportWidth),
-            height: parseInt(viewportHeight),
-          },
+          viewport: activeViewport,
           comparison_mode: comparisonMode,
           tolerance: {
             color: 5,
@@ -689,9 +1487,19 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
           include_screenshots: true,
           generate_html_report: true,
           force_refresh: forceRefresh,
-          login_script: enableLogin ? loginScript : null,
-          screenshot_mode: screenshotMode,
-          component_selector: screenshotMode === 'component' ? componentSelector.trim() : null,
+          app_normalization: implementationTarget === 'app' ? {
+            platform: appPlatform,
+            uploaded_figma_status_bar_height: activeUploadedFigmaStatusBarHeight,
+            exclude_top_system_bar: excludeTopSystemBar,
+            exclude_bottom_system_bar: excludeBottomSystemBar,
+          } : null,
+          figma_normalization: implementationTarget === 'app' && cropFigmaStatusBar ? {
+            crop_status_bar: true,
+            status_bar_height: activeFigmaStatusBarHeight,
+          } : null,
+          login_script: implementationTarget === 'website' && enableLogin ? loginScript : null,
+          screenshot_mode: implementationTarget === 'app' ? 'fullpage' : screenshotMode,
+          component_selector: implementationTarget === 'website' && screenshotMode === 'component' ? componentSelector.trim() : null,
         },
       })
 
@@ -732,13 +1540,32 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
           figmaUrl,
           figmaToken,
           figmaNodeId,
-          websiteUrl,
-          viewportWidth,
-          viewportHeight,
+          websiteUrl: implementationTarget === 'app' ? `${appPlatform} app screenshot` : websiteUrl,
+          implementationTarget,
+          implementationSource: implementationTarget === 'app'
+            ? (appInputMode === 'upload' ? 'app_upload' : 'app_capture')
+            : (websiteSource === 'upload' ? 'website_upload' : 'website_url'),
+          viewportWidth: implementationTarget === 'app'
+            ? String(
+              appCaptureSource === 'system'
+                ? (SYSTEM_ANDROID_PRESETS.find((preset) => preset.id === systemDevicePreset)?.width || Number(customSystemWidth) || 375)
+                : viewportWidth
+            )
+            : viewportWidth,
+          viewportHeight: implementationTarget === 'app'
+            ? String(
+              appCaptureSource === 'system'
+                ? (SYSTEM_ANDROID_PRESETS.find((preset) => preset.id === systemDevicePreset)?.height || Number(customSystemHeight) || 812)
+                : viewportHeight
+            )
+            : viewportHeight,
           comparisonMode,
-          screenshotMode,
-          componentSelector: screenshotMode === 'component' ? componentSelector.trim() : '',
-          loginScript: enableLogin ? loginScript.trim() : '',
+          screenshotMode: implementationTarget === 'app' ? 'fullpage' : screenshotMode,
+          componentSelector: implementationTarget === 'website' && screenshotMode === 'component' ? componentSelector.trim() : '',
+          loginScript: implementationTarget === 'website' && enableLogin ? loginScript.trim() : '',
+          uploadedFigmaStatusBarHeight,
+          cropFigmaStatusBar,
+          figmaStatusBarHeight,
         }
       )
 
@@ -779,14 +1606,14 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   return (
     <div className="mx-auto max-w-4xl min-[1380px]:max-w-[1200px]">
       {/* Hero Section */}
-      <div className="text-center mb-8">
-        <h1 className="text-3xl md:text-4xl font-bold text-gray-900 mb-3">
-          Compare Your <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary-600 to-purple-600">Design</span> to Reality
-        </h1>
-        <span className="text-gray-600 max-w-2xl mx-auto">
+      {/* <div className="text-center mb-8"> */}
+        {/* <h1 className="text-3xl md:text-4xl font-bold text-gray-900 mb-3">
+          Compare Your <span className="relative inline-block bg-gradient-to-r from-cyan-200 via-violet-100 to-fuchsia-200 bg-clip-text text-transparent drop-shadow-[0_1px_12px_rgba(103,232,249,0.55)] after:absolute after:-bottom-0.5 after:left-0 after:h-0.5 after:w-full after:rounded-full after:bg-gradient-to-r after:from-cyan-200 after:via-white after:to-fuchsia-200 after:shadow-[0_0_16px_rgba(217,70,239,0.7)]">Design</span> to Reality
+        </h1> */}
+        {/* <span className="text-gray-600 max-w-2xl mx-auto">
           Instantly detect visual inconsistencies between your Figma designs and live website implementation
-        </span>
-      </div>
+        </span> */}
+      {/* </div> */}
 
       {/* Main Form Card */}
       <div className="bg-white rounded-2xl shadow-xl border border-gray-100 overflow-hidden">
@@ -799,7 +1626,10 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <h2 className="text-xl font-semibold text-white">New Comparison</h2>
+                  {/* <h2 className="text-xl font-semibold text-white">New Comparison</h2> */}
+                  <h2 className="text-xl md:text-xl font-bold text-white">
+          Compare Your <span className="relative inline-block bg-gradient-to-r from-cyan-200 via-violet-100 to-fuchsia-200 bg-clip-text text-transparent drop-shadow-[0_1px_12px_rgba(103,232,249,0.55)] after:absolute after:-bottom-0.5 after:left-0 after:h-0.5 after:w-full after:rounded-full after:bg-gradient-to-r after:from-cyan-200 after:via-white after:to-fuchsia-200 after:shadow-[0_0_16px_rgba(217,70,239,0.7)]">Design</span> to Reality
+        </h2>
                   {user && !isComparisonLocked && (
                     <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 border border-emerald-200 rounded-lg">
                       <span className="text-xs text-emerald-700 font-semibold">
@@ -808,7 +1638,10 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                     </div>
                   )}
                 </div>
-                <p className="text-primary-100 text-sm">Enter your design and website details</p>
+                {/* <p className="text-primary-100 text-sm">Enter your design and website details</p> */}
+                <p className="text-primary-100 text-sm">
+          Instantly detect visual inconsistencies between your Figma designs and live website implementation
+        </p>
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -905,20 +1738,22 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                   </div>
                 </div>
 
-                <div className="flex gap-2 mb-4 text-sm min-[1380px]:mb-5">
+                <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl border border-fuchsia-100 bg-fuchsia-50/70 p-1 text-sm min-[1380px]:mb-5">
                   <button
                     type="button"
                     onClick={() => setFigmaSource('link')}
-                    className={`px-4 py-2 rounded-lg border ${figmaSource === 'link' ? 'bg-primary-950 text-white border-purple-400' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'}`}
+                    className={`flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 font-semibold transition-all ${figmaSource === 'link' ? 'bg-gradient-to-r from-fuchsia-500 to-pink-500 text-white shadow-sm shadow-fuchsia-200' : 'text-gray-600 hover:bg-white'}`}
                   >
+                    <KeyRound className="h-4 w-4" />
                     Token & Link
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setFigmaSource('upload')}
-                    className={`px-4 py-2 rounded-lg border ${figmaSource === 'upload' ? 'bg-primary-950 text-white border-purple-400' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'}`}
+                    className={`flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 font-semibold transition-all ${figmaSource === 'upload' ? 'bg-gradient-to-r from-fuchsia-500 to-pink-500 text-white shadow-sm shadow-fuchsia-200' : 'text-gray-600 hover:bg-white'}`}
                   >
+                    <Upload className="h-4 w-4" />
                     Upload
                   </button>
                 </div>
@@ -1001,10 +1836,10 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                       />
                     </div>
 
-                    {/* <div className="pl-4 border-l-2 border-gray-200">
+                    <div className="pl-4 border-l-2 border-gray-200">
                       <label className="text-sm font-medium text-gray-600 mb-2 block flex items-center gap-2">
                         <span>Frame/Node ID</span>
-                        <span className="px-2 py-0.5 bg-amber-100 text-amber-700 text-xs rounded-full">Recommended for large files</span>
+                        <span className="px-2 py-0.5 bg-amber-100 text-amber-700 text-xs rounded-full">Auto-extracted from URL if provided</span>
                       </label>
                       <input
                         type="text"
@@ -1015,9 +1850,9 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                       />
                       <p className="text-xs text-gray-500 mt-2 flex items-start gap-1.5">
                         <span className="text-amber-500">💡</span>
-                        <span>Specify a node ID to compare only that frame. Auto-extracted from URL if present.</span>
+                        <span>Specify a node ID to compare only that frame if didnot auto-extracted.</span>
                       </p>
-                    </div> */}
+                    </div>
 
                     {forceRefreshCooldownSeconds > 0 && (
                       <div className="pl-4">
@@ -1042,13 +1877,26 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                   <div className="space-y-4">
                     <div className="h-44 rounded-xl border-2 border-dashed border-primary-980 bg-primary-940 flex flex-col items-center justify-center gap-3 px-6 py-4 text-center">
                       {uploadedImage ? (
-                        <div className="w-full">
-                          <div className="text-sm font-semibold text-gray-800">{uploadedImage.filename}</div>
-                          <div className="text-xs text-gray-600 mb-3">{uploadedImage.file_type}</div>
+                        <div className="flex w-full items-center justify-between gap-3 text-left">
+                          <button
+                            type="button"
+                            onClick={() => setShowUploadedFigmaPreview(true)}
+                            className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-xl border border-fuchsia-200 bg-white p-3 shadow-sm transition hover:scale-[1.01] hover:shadow-md"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate text-sm font-semibold text-gray-800">{uploadedImage.filename}</div>
+                              <div className="text-xs text-gray-600">{uploadedImage.file_type}</div>
+                            </div>
+                            <img
+                              src={getUploadedAssetUrl(uploadedImage)}
+                              alt="Uploaded Figma design preview"
+                              className="h-12 w-16 shrink-0 rounded-lg border border-fuchsia-100 bg-white object-cover object-top shadow-sm"
+                            />
+                          </button>
                           <button
                             type="button"
                             onClick={clearUploadedImage}
-                            className="px-4 py-2 text-xs font-medium bg-red-100 text-red-700 rounded-lg"
+                            className="shrink-0 px-3 py-2 text-xs font-medium bg-red-100 text-red-700 rounded-lg"
                           >
                             Remove
                           </button>
@@ -1076,43 +1924,152 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                       />
                     </div>
 
-                    <div className="rounded-xl border border-gray-200 bg-gray-50 p-3">
-                      <p className="text-xs font-medium text-gray-700">Figma upload instructions:</p>
-                      <ol className="mt-1 space-y-1 pl-4 text-xs text-gray-500 list-decimal">
-                        <li>Open your frame in Figma and zoom to the exact area you want to compare.</li>
-                        <li>Export the frame as PNG from the right sidebar (Export section).</li>
-                        <li>Save it on your computer, then upload that file here.</li>
-                      </ol>
+                    {!uploadedImage && (
+                      <div className="rounded-xl border border-gray-200 bg-gray-50 p-3">
+                        <p className="text-xs font-medium text-gray-700">Figma upload instructions:</p>
+                        <ol className="mt-1 space-y-1 pl-4 text-xs text-gray-500 list-decimal">
+                          <li>Open your frame in Figma and zoom to the exact area you want to compare.</li>
+                          <li>Export the frame as PNG from the right sidebar (Export section).</li>
+                          <li>Save it on your computer, then upload that file here.</li>
+                        </ol>
+                      </div>
+                    )}
+
+                    {figmaUploadHistory.length > 0 && (
+                      <div className="rounded-2xl border border-fuchsia-100 bg-white p-3 shadow-sm">
+                        <div className="mb-3 flex items-center justify-between gap-3">
+                          <div>
+                            <p className="text-sm font-bold text-gray-900">Recent Figma uploads</p>
+                            <p className="text-xs text-gray-500">Select from your last 10 unique uploads.</p>
+                          </div>
+                          <span className="rounded-full bg-fuchsia-50 px-2.5 py-1 text-[11px] font-semibold text-fuchsia-700">
+                            {figmaUploadHistory.length}/10
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                          {figmaUploadHistory.map((asset) => {
+                            const isSelected = uploadedImage && getFigmaUploadHistoryKey(uploadedImage) === getFigmaUploadHistoryKey(asset)
+                            return (
+                              <button
+                                key={getFigmaUploadHistoryKey(asset)}
+                                type="button"
+                                onClick={() => handleFigmaHistorySelect(asset)}
+                                className={`group overflow-hidden rounded-xl border bg-white text-left shadow-sm transition hover:-translate-y-0.5 hover:border-fuchsia-300 hover:shadow-md ${isSelected ? 'border-fuchsia-500 ring-2 ring-fuchsia-100' : 'border-gray-200'}`}
+                              >
+                                <div className="relative h-20 bg-gray-50">
+                                  <img
+                                    src={getUploadedAssetUrl(asset)}
+                                    alt={asset.filename}
+                                    className="h-full w-full object-cover object-top transition group-hover:scale-105"
+                                  />
+                                  {isSelected && (
+                                    <span className="absolute right-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full bg-fuchsia-600 text-white shadow-sm">
+                                      <CheckCircle2 className="h-4 w-4" />
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="p-2">
+                                  <p className="truncate text-xs font-semibold text-gray-900">{asset.filename}</p>
+                                  <p className="truncate text-[11px] text-gray-500">{asset.file_type || 'image'}</p>
+                                </div>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {showCropFigmaStatusBarControl && (figmaSource === 'link' || Boolean(uploadedImage)) && (
+                  <div className="rounded-xl border border-fuchsia-100 bg-fuchsia-50/70 p-2.5">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <p className="text-sm font-bold text-gray-900">Crop Figma status bar</p>
+                      <p className="text-[11px] font-medium text-fuchsia-700">App only</p>
                     </div>
+                    <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-fuchsia-100 bg-white px-2.5 py-2 shadow-sm transition hover:border-fuchsia-200">
+                      <input
+                        type="checkbox"
+                        checked={cropFigmaStatusBar}
+                        onChange={(e) => setCropFigmaStatusBar(e.target.checked)}
+                        className="h-4 w-4 rounded border-gray-300 text-fuchsia-700 focus:ring-fuchsia-500"
+                      />
+                      <span className="text-sm font-semibold text-gray-900">Crop status bar from Figma</span>
+                    </label>
+                    {cropFigmaStatusBar && (
+                      <div className="mt-2 flex items-center gap-3 rounded-xl border border-fuchsia-100 bg-white p-2.5">
+                        <label className="min-w-0 flex-1 text-xs font-regular text-gray-900">
+                          Figma status bar height
+                        </label>
+                        <div className="flex min-w-0 flex-[1.4] items-center gap-2 rounded-lg border-2 border-gray-200 bg-white px-2.5 py-1.5 focus-within:border-fuchsia-500">
+                          <input
+                            type="number"
+                            min="0"
+                            max="200"
+                            value={figmaStatusBarHeight}
+                            onChange={(e) => setFigmaStatusBarHeight(e.target.value)}
+                            className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-gray-800 outline-none"
+                          />
+                          <span className="shrink-0 text-xs font-semibold text-gray-500">px</span>
+                        </div>
+                      </div>
+                    )}
+                    <p className="mt-2 text-xs text-gray-500">
+                      This crop is applied only when comparing against an app screenshot.
+                    </p>
                   </div>
                 )}
               </div>
 
-              {/* Website Input Section */}
+              {/* Implementation Input Section */}
               <div className="order-3 space-y-4 min-[1380px]:rounded-2xl min-[1380px]:border min-[1380px]:border-emerald-100 min-[1380px]:bg-gradient-to-b min-[1380px]:from-white min-[1380px]:to-emerald-50/30 min-[1380px]:p-6 min-[1380px]:shadow-sm min-[1380px]:shadow-emerald-100/50">
                 <div className="flex items-center gap-3 mb-4 min-[1380px]:mb-5">
                   <div className="p-2.5 bg-gradient-to-br from-emerald-500 to-teal-500 rounded-xl shadow-lg shadow-emerald-200">
-                    <Globe className="w-5 h-5 text-white" />
+                    {implementationTarget === 'website' ? <Globe className="w-5 h-5 text-white" /> : <Smartphone className="w-5 h-5 text-white" />}
                   </div>
                   <div>
-                    <h3 className="font-semibold text-gray-900">Website</h3>
+                    <h3 className="font-semibold text-gray-900">Implementation</h3>
+                    <p className="text-xs text-gray-500">Choose Website or App for the actual screenshot</p>
                   </div>
                 </div>
 
-                <div className="flex gap-2 mb-4 text-sm min-[1380px]:mb-5">
+                <div className="grid grid-cols-2 gap-2 rounded-xl border border-emerald-100 bg-emerald-50/60 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setImplementationTarget('website')}
+                    className={`flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition-all ${implementationTarget === 'website' ? 'bg-emerald-700 text-white shadow-sm' : 'text-gray-600 hover:bg-white'}`}
+                  >
+                    <Globe className="h-4 w-4" />
+                    Website
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setImplementationTarget('app')}
+                    className={`flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition-all ${implementationTarget === 'app' ? 'bg-emerald-700 text-white shadow-sm' : 'text-gray-600 hover:bg-white'}`}
+                  >
+                    <Smartphone className="h-4 w-4" />
+                    App
+                  </button>
+                </div>
+
+                {implementationTarget === 'website' ? (
+                  <>
+                <div className="mb-4 inline-grid grid-cols-2 gap-1 rounded-full border border-emerald-100 bg-white p-1 text-sm shadow-sm shadow-emerald-100/60 min-[1380px]:mb-5">
                   <button
                     type="button"
                     onClick={() => setWebsiteSource('url')}
-                    className={`px-4 py-2 rounded-lg border ${websiteSource === 'url' ? 'bg-emerald-700 text-white border-emerald-100' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'}`}
+                    className={`flex items-center justify-center gap-2 rounded-full px-4 py-2 font-semibold transition-all ${websiteSource === 'url' ? 'bg-emerald-700 text-white shadow-sm' : 'text-gray-500 hover:bg-emerald-50 hover:text-emerald-700'}`}
                   >
-                    Website
+                    <Globe className="h-4 w-4" />
+                    Url
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setWebsiteSource('upload')}
-                    className={`px-4 py-2 rounded-lg border ${websiteSource === 'upload' ? 'bg-emerald-700 text-white border-emerald-100' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'}`}
+                    className={`flex items-center justify-center gap-2 rounded-full px-4 py-2 font-semibold transition-all ${websiteSource === 'upload' ? 'bg-emerald-700 text-white shadow-sm' : 'text-gray-500 hover:bg-emerald-50 hover:text-emerald-700'}`}
                   >
+                    <Upload className="h-4 w-4" />
                     Upload
                   </button>
                 </div>
@@ -1270,13 +2227,26 @@ await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout
                   <div className="space-y-4">
                     <div className="h-44 rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50 flex flex-col items-center justify-center gap-3 px-6 py-4 text-center">
                       {uploadedWebsiteImage ? (
-                        <div className="w-full">
-                          <div className="text-sm font-semibold text-gray-800">{uploadedWebsiteImage.filename}</div>
-                          <div className="text-xs text-gray-600 mb-3">{uploadedWebsiteImage.file_type}</div>
+                        <div className="flex w-full items-center justify-between gap-3 text-left">
+                          <button
+                            type="button"
+                            onClick={() => setShowUploadedWebsitePreview(true)}
+                            className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-white p-3 shadow-sm transition hover:scale-[1.01] hover:shadow-md"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate text-sm font-semibold text-gray-800">{uploadedWebsiteImage.filename}</div>
+                              <div className="text-xs text-gray-600">{uploadedWebsiteImage.file_type}</div>
+                            </div>
+                            <img
+                              src={getUploadedAssetUrl(uploadedWebsiteImage)}
+                              alt="Uploaded website screenshot preview"
+                              className="h-12 w-16 shrink-0 rounded-lg border border-emerald-100 bg-white object-cover object-top shadow-sm"
+                            />
+                          </button>
                           <button
                             type="button"
                             onClick={clearUploadedWebsiteImage}
-                            className="px-4 py-2 text-xs font-medium bg-red-100 text-red-700 rounded-lg"
+                            className="shrink-0 px-3 py-2 text-xs font-medium bg-red-100 text-red-700 rounded-lg"
                           >
                             Remove
                           </button>
@@ -1304,6 +2274,7 @@ await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout
                       />
                     </div>
 
+                    {!uploadedWebsiteImage && (
                     <div className="rounded-xl border border-gray-200 bg-gray-50 p-3">
                       <p className="text-xs font-medium text-gray-700">Website upload instructions:</p>
                       <ol className="mt-1 space-y-1 pl-4 text-xs text-gray-500 list-decimal">
@@ -1313,8 +2284,958 @@ await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout
                         <li>Save it to your computer, then upload it here.</li>
                       </ol>
                     </div>
+                    )}
                   </div>
                 )}
+                  </>
+                ) : (
+                    <div className="space-y-5">
+                    <div>
+                      <div className="inline-grid grid-cols-2 gap-1 rounded-full border border-emerald-100 bg-white p-1 shadow-sm shadow-emerald-100/60">
+                        <button
+                          type="button"
+                          onClick={() => setAppInputMode('capture')}
+                          className={`flex items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition-all ${appInputMode === 'capture' ? 'bg-emerald-700 text-white shadow-sm' : 'text-gray-500 hover:bg-emerald-50 hover:text-emerald-700'}`}
+                        >
+                          <Camera className="h-4 w-4" />
+                          Capture
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAppInputMode('upload')}
+                          className={`flex items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition-all ${appInputMode === 'upload' ? 'bg-emerald-700 text-white shadow-sm' : 'text-gray-500 hover:bg-emerald-50 hover:text-emerald-700'}`}
+                        >
+                          <Upload className="h-4 w-4" />
+                          Upload
+                        </button>
+                      </div>
+                    </div>
+
+                    {appInputMode === 'capture' ? (
+                      <>
+                    <div className="relative grid grid-cols-2 gap-2 rounded-2xl border border-gray-200 bg-white p-2 pt-3 shadow-sm shadow-gray-100">
+                      <span className="absolute -top-2 left-1/4 -translate-x-1/2 rounded-full border border-gray-200 bg-white px-2 text-[11px] font-semibold text-gray-600 shadow-sm">Platform</span>
+                      <span className="absolute -top-2 left-3/4 -translate-x-1/2 rounded-full border border-gray-200 bg-white px-2 text-[11px] font-semibold text-gray-600 shadow-sm">Source</span>
+                      <div className="rounded-xl bg-gray-50 px-2 py-1.5">
+                        <div className="grid grid-cols-2 gap-1">
+                          {(['android', 'ios'] as AppPlatform[]).map((platform) => (
+                            <button
+                              key={platform}
+                              type="button"
+                              onClick={() => setAppPlatform(platform)}
+                              className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold capitalize transition-all ${appPlatform === platform ? 'bg-white text-emerald-800 shadow-sm ring-1 ring-emerald-200' : 'text-gray-500 hover:bg-white hover:text-emerald-700'}`}
+                            >
+                              {platform === 'android' ? (
+                                <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="currentColor" aria-hidden="true">
+                                  <path d="M7.2 8.3h9.6a.9.9 0 0 1 .9.9v7.2a.9.9 0 0 1-.9.9h-.7v2.1a.8.8 0 0 1-1.6 0v-2.1h-5v2.1a.8.8 0 0 1-1.6 0v-2.1h-.7a.9.9 0 0 1-.9-.9V9.2a.9.9 0 0 1 .9-.9Zm-2.7 1.2a.8.8 0 0 1 .8.8v4.5a.8.8 0 0 1-1.6 0v-4.5a.8.8 0 0 1 .8-.8Zm15 0a.8.8 0 0 1 .8.8v4.5a.8.8 0 0 1-1.6 0v-4.5a.8.8 0 0 1 .8-.8ZM8.3 6.9 6.9 4.5a.5.5 0 1 1 .9-.5l1.5 2.5a7.3 7.3 0 0 1 5.4 0L16.2 4a.5.5 0 1 1 .9.5l-1.4 2.4H8.3Zm1.5 3.6a.7.7 0 1 0 0 1.4.7.7 0 0 0 0-1.4Zm4.4 0a.7.7 0 1 0 0 1.4.7.7 0 0 0 0-1.4Z" />
+                                </svg>
+                              ) : (
+                                <Apple className="h-3.5 w-3.5" />
+                              )}
+                              {platform}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-gray-50 px-2 py-1.5">
+                        <div className="grid grid-cols-1 gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setAppCaptureSource('local')}
+                            className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold transition-all ${appCaptureSource === 'local' ? 'bg-white text-emerald-800 shadow-sm ring-1 ring-emerald-200' : 'text-gray-500 hover:bg-white hover:text-emerald-700'}`}
+                          >
+                            <Monitor className="h-3.5 w-3.5" />
+                            Local
+                          </button>
+                          {/* System source is kept for the app/systemEmu branch and future restore.
+                          <button
+                            type="button"
+                            onClick={() => appPlatform === 'android' && setAppCaptureSource('system')}
+                            disabled={appPlatform === 'ios'}
+                            className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45 ${appCaptureSource === 'system' ? 'bg-white text-emerald-800 shadow-sm ring-1 ring-emerald-200' : 'text-gray-500 hover:bg-white hover:text-emerald-700'}`}
+                          >
+                            <Server className="h-3.5 w-3.5" />
+                            System
+                          </button>
+                          */}
+                        </div>
+                      </div>
+                    </div>
+
+                    {isSystemAppCaptureSource ? (
+                      <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-4">
+                        <label className="text-sm font-medium text-gray-700 mb-2 block">System Android Device</label>
+                        <div className="grid grid-cols-5 gap-2">
+                          {SYSTEM_ANDROID_PRESETS.map((preset) => (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => setSystemDevicePreset(preset.id)}
+                              className={`rounded-lg border px-3 py-2 text-xs font-semibold ${systemDevicePreset === preset.id ? 'border-emerald-600 bg-white text-emerald-700 shadow-sm' : 'border-emerald-100 bg-emerald-50 text-gray-600 hover:bg-white'}`}
+                            >
+                              {preset.width} x {preset.height}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => setSystemDevicePreset('custom')}
+                            className={`rounded-lg border px-3 py-2 text-xs font-semibold ${systemDevicePreset === 'custom' ? 'border-emerald-600 bg-white text-emerald-700 shadow-sm' : 'border-emerald-100 bg-emerald-50 text-gray-600 hover:bg-white'}`}
+                          >
+                            Custom
+                          </button>
+                        </div>
+                        {systemDevicePreset === 'custom' && (
+                          <div className="mt-3 grid grid-cols-2 gap-3">
+                            <input
+                              type="number"
+                              value={customSystemWidth}
+                              onChange={(e) => setCustomSystemWidth(e.target.value)}
+                              placeholder="Custom width"
+                              className="w-full rounded-lg border-2 border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-500"
+                            />
+                            <input
+                              type="number"
+                              value={customSystemHeight}
+                              onChange={(e) => setCustomSystemHeight(e.target.value)}
+                              placeholder="Custom height"
+                              className="w-full rounded-lg border-2 border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-500"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs text-gray-500">
+                            {localDaemonReady && (
+                              <span className="rounded-full border border-emerald-200 bg-emerald-100 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-emerald-700">
+                                Connected
+                              </span>
+                            )}
+                            <span>{localDaemonReady ? 'Local devices ready' : 'Connect Android Studio, USB phones, or iOS simulators.'}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={checkLocalDaemon}
+                            disabled={appActionLoading}
+                            className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60"
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            {localDaemonReady ? 'Reconnect' : 'Connect'}
+                          </button>
+                        </div>
+
+                        {localDaemonUrl && (
+                          <div className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-[11px] text-gray-600">
+                            <div className="font-semibold text-gray-700">Helper: {localDaemonUrl}</div>
+                            {localDaemonDiagnostics?.adb?.command && (
+                              <div className="mt-1 break-all">ADB: {localDaemonDiagnostics.adb.command}</div>
+                            )}
+                            {localDaemonDiagnostics?.adb?.devicesOutput && !appDevices.length && (
+                              <pre className="mt-2 max-h-24 overflow-auto whitespace-pre-wrap rounded bg-gray-50 p-2 font-mono text-[10px] text-gray-600">{localDaemonDiagnostics.adb.devicesOutput}</pre>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-2">
+                          <label className="shrink-0 text-sm font-medium text-gray-700">Device</label>
+                          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border-2 border-gray-200 bg-white px-3 py-2 focus-within:border-emerald-500">
+                            <Smartphone className="h-4 w-4 shrink-0 text-emerald-600" />
+                            <select
+                              value={selectedAppDevice}
+                              onChange={(e) => setSelectedAppDevice(e.target.value)}
+                              className="min-w-0 flex-1 bg-transparent text-sm font-medium text-gray-800 outline-none"
+                            >
+                              {appDevices.map((device) => <option key={device.id} value={device.id}>{device.name || device.id}{device.width && device.height ? ` - ${device.width} x ${device.height}` : ''}{device.density ? ` - ${Number(device.density).toFixed(2)}x` : ''}{device.state ? ` - ${device.state}` : ''}</option>)}
+                              {appDevices.length === 0 && <option value="">No device loaded</option>}
+                            </select>
+                            <span className="hidden shrink-0 rounded-full bg-gray-50 px-2 py-1 text-[11px] font-semibold text-gray-600 sm:inline-flex">
+                              {(() => {
+                                const device = appDevices.find((item) => item.id === selectedAppDevice)
+                                const density = Number(device?.density || 0)
+                                const size = device?.width && device?.height ? `${device.width} x ${device.height}` : appPlatform.toUpperCase()
+                                return density > 0 ? `${size} @ ${density.toFixed(2)}x` : size
+                              })()}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => loadAppDevices(appCaptureSource)}
+                              disabled={appActionLoading}
+                              className="rounded-full p-1 text-emerald-700 hover:bg-emerald-50 disabled:opacity-60"
+                              title="Refresh devices"
+                            >
+                              <RefreshCw className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {isLocalAppCaptureSource && !localDaemonReady && (
+                      <div className="rounded-2xl border border-blue-100 bg-blue-50/40 p-3 shadow-sm shadow-blue-100/60">
+                        <div className="mb-2 flex items-start gap-2">
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm shadow-blue-100">
+                            <Info className="h-4 w-4" />
+                          </div>
+                          <div>
+                            <p className="text-sm font-bold text-gray-900">Connect Local Helper</p>
+                            <p className="text-xs text-gray-600">Install the daemon, then click Connect above.</p>
+                          </div>
+                        </div>
+
+                        <div className="space-y-2 text-xs">
+                          {[
+                            ['Clone repo', 'git clone https://github.com/ashfaqahmed39/local-daemon.git'],
+                            ['Open folder', 'cd local-daemon'],
+                            ['Install packages', 'npm install'],
+                          ].map(([label, command]) => (
+                            <div key={command} className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-2 py-1.5 shadow-sm">
+                              <span className="w-24 shrink-0 font-semibold text-gray-600">{label}</span>
+                              <code className="min-w-0 flex-1 break-all rounded-lg bg-gray-100 px-2 py-1 font-mono text-[11px] text-gray-700">{command}</code>
+                              <button
+                                type="button"
+                                onClick={() => copyCommand(command)}
+                                className="inline-flex shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white p-1.5 text-gray-700 hover:bg-gray-100"
+                                title="Copy command"
+                              >
+                                <Copy className="h-3 w-3" />
+                              </button>
+                            </div>
+                          ))}
+
+                          <div className="grid gap-2 md:grid-cols-3">
+                            {[
+                              ['macOS', 'npm run helper:install:macos'],
+                              ['Linux', 'npm run helper:install:linux'],
+                              ['Windows', 'npm run helper:install:windows'],
+                            ].map(([label, command]) => (
+                              <div key={label} className="min-w-0 rounded-xl border border-gray-200 bg-white p-2 shadow-sm">
+                                <div className="mb-1 flex items-center justify-between gap-2">
+                                  <p className="font-semibold text-gray-700">{label}</p>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyCommand(command)}
+                                    className="inline-flex shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white p-1.5 text-gray-700 hover:bg-gray-100"
+                                    title="Copy command"
+                                  >
+                                    <Copy className="h-3 w-3" />
+                                  </button>
+                                </div>
+                                <code className="block break-all rounded-lg bg-gray-100 px-2 py-1.5 font-mono text-[11px] leading-4 text-gray-700">{command}</code>
+                              </div>
+                            ))}
+                          </div>
+
+                          <p className="rounded-xl bg-gray-200 px-3 py-2 text-[11px] font-medium text-gray-700">After installation completes, return here and click Connect.</p>
+                        </div>
+                      </div>
+                    )}
+
+                    <input
+                      ref={appBuildInputRef}
+                      type="file"
+                      accept={appPlatform === 'android' ? '.apk' : '.zip,.app'}
+                      className="hidden"
+                      onChange={(e) => setAppBuildFile(e.target.files?.[0] || null)}
+                    />
+
+                    {isLocalAppCaptureSource && localDaemonReady && (
+                      <>
+                        <div className="relative space-y-4 rounded-2xl border border-gray-200 bg-white p-3 pt-5 shadow-sm shadow-gray-100">
+                          <span className="absolute -top-2 left-1/2 -translate-x-1/2 rounded-full border border-gray-200 bg-white px-3 text-xs font-semibold text-gray-700 shadow-sm">App Source</span>
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setAppSource('upload')}
+                              className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left transition-all ${appSource === 'upload' ? 'border-emerald-500 bg-emerald-50 text-emerald-800 shadow-sm shadow-emerald-100 ring-1 ring-emerald-100' : 'border-gray-200 bg-white text-gray-700 hover:border-emerald-200 hover:bg-emerald-50'}`}
+                            >
+                              <Upload className="h-4 w-4 shrink-0" />
+                              <span>
+                                <span className="block text-sm font-bold leading-tight">Upload Build</span>
+                                <span className={`block text-[11px] leading-tight ${appSource === 'upload' ? 'text-emerald-700' : 'text-gray-500'}`}>Install APK or app</span>
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAppSource('installed')}
+                              className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left transition-all ${appSource === 'installed' ? 'border-emerald-500 bg-emerald-50 text-emerald-800 shadow-sm shadow-emerald-100 ring-1 ring-emerald-100' : 'border-gray-200 bg-white text-gray-700 hover:border-emerald-200 hover:bg-emerald-50'}`}
+                            >
+                              <CheckCircle2 className="h-4 w-4 shrink-0" />
+                              <span>
+                                <span className="block text-sm font-bold leading-tight">Already Installed</span>
+                                <span className={`block text-[11px] leading-tight ${appSource === 'installed' ? 'text-emerald-700' : 'text-gray-500'}`}>Use an app on device</span>
+                              </span>
+                            </button>
+                          </div>
+
+                    {appSource === 'upload' && (
+                      <div className="rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50 p-4 text-center">
+                        <button
+                          type="button"
+                          onClick={() => appBuildInputRef.current?.click()}
+                          className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-white px-4 py-2 text-sm font-semibold text-gray-800 hover:bg-emerald-100"
+                        >
+                          Choose {appPlatform === 'android' ? 'APK' : 'Simulator .app ZIP'}
+                        </button>
+                        <p className="mt-2 text-xs text-gray-600">{appBuildFile ? appBuildFile.name : 'No build selected'}</p>
+                        <button
+                          type="button"
+                          onClick={installAppBuild}
+                          disabled={appActionLoading || !appBuildFile || !selectedAppDevice}
+                          className="mt-3 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                        >
+                          Install Build
+                        </button>
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="text-sm font-medium text-gray-700 mb-2 block">
+                        {appPlatform === 'android' ? 'Package Name' : 'Bundle ID'} {appSource === 'upload' ? <span className="px-2 py-0.5 bg-amber-100 text-amber-700 text-xs rounded-full">auto-filled after install when detectable</span> : ''}
+                      </label>
+                      <input
+                        type="text"
+                        list="app-identifier-history"
+                        value={appIdentifier}
+                        onChange={(e) => setAppIdentifier(e.target.value)}
+                        placeholder={appPlatform === 'android' ? 'com.example.app' : 'com.example.app'}
+                        className="w-full rounded-xl border-2 border-gray-200 bg-gray-50 px-4 py-3 text-sm outline-none transition-all focus:border-emerald-500 focus:bg-white"
+                      />
+                      {appIdentifierHistory.length > 0 && (
+                        <datalist id="app-identifier-history">
+                          {appIdentifierHistory.map((identifier) => (
+                            <option key={identifier} value={identifier} />
+                          ))}
+                        </datalist>
+                      )}
+                    </div>
+
+                    <div className="space-y-3">
+                      <button
+                        type="button"
+                        onClick={launchApp}
+                        disabled={appActionLoading || !selectedAppDevice}
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60"
+                      >
+                        <Play className="h-4 w-4" />
+                        Launch App
+                      </button>
+                      <div className="grid grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          onClick={captureAppScreenshot}
+                          disabled={appActionLoading || !selectedAppDevice}
+                          className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                        >
+                          <Camera className="h-4 w-4" />
+                          Capture Screenshot
+                        </button>
+                        <button
+                          type="button"
+                          onClick={captureAppScrollScreenshot}
+                          disabled={appActionLoading || !selectedAppDevice}
+                          className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
+                        >
+                          <ChevronDown className="h-4 w-4" />
+                          {appScrollCaptureLoading ? 'Capturing full page...' : 'Scroll Screenshot'}
+                        </button>
+                      </div>
+                    </div>
+                    {showCropScreenshotControls && appCapturedImage && getUploadedAssetUrl(appCapturedImage) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAppScreenshotPreview(true)}
+                        className="flex w-full items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-left shadow-sm transition hover:scale-[1.01] hover:shadow-md"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-gray-800">Captured Screenshot preview: {appCapturedImage.filename}</p>
+                        </div>
+                        <img
+                          src={getUploadedAssetUrl(appCapturedImage)}
+                          alt="Captured app screenshot preview"
+                          className="h-12 w-10 shrink-0 rounded-lg border border-emerald-200 bg-white object-cover object-top shadow-sm"
+                        />
+                      </button>
+                    )}
+                        </div>
+                      </>
+                    )}
+
+                    {isSystemAppCaptureSource && (
+                      <div className="rounded-xl border border-amber-100 bg-amber-50 p-3 text-xs text-amber-800">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <span>
+                            {systemAndroidSession
+                              ? `System Android session ready on ${systemAndroidSession.device_id}. Navigate in the popup, then capture from here.`
+                              : 'Open the popup to start Live emulator.'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowSystemDevicePopup(true)}
+                            className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                          >
+                            Open Device Popup
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {showSystemDevicePopup && (
+                      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-2">
+                        <div className="max-h-[98vh] w-full max-w-6xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+                          <div className="grid max-h-[98vh] gap-4 overflow-auto p-3 lg:grid-cols-[minmax(0,1fr)_340px]">
+                            <div className="min-h-[700px]">
+                              {systemAndroidSession?.stream_url && systemAndroidSession.status === 'ready' ? (
+                                <iframe
+                                  title="System Android Device"
+                                  src={systemAndroidSession.stream_url}
+                                  className="h-[calc(98vh-24px)] min-h-[700px] w-full rounded-xl border border-gray-200 bg-black"
+                                />
+                              ) : (
+                                <div className="flex h-full min-h-[700px] flex-col items-center justify-center rounded-xl border border-dashed border-gray-300 bg-gradient-to-b from-gray-50 to-white px-6 text-center">
+                                  <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-50 ring-1 ring-emerald-100">
+                                    <Smartphone className="h-9 w-9 text-emerald-600" />
+                                  </div>
+                                  <p className="text-sm font-semibold text-gray-800">
+                                    {systemAndroidSession ? `System device status: ${systemAndroidSession.status}` : 'Start the system device'}
+                                  </p>
+                                  <p className={`mt-2 max-w-md text-xs leading-5 ${systemAndroidSession?.status === 'failed' ? 'text-red-600' : 'text-gray-500'}`}>
+                                    {systemAndroidSession
+                                      ? (systemAndroidSession.last_error || `Backend session ${systemAndroidSession.id} is connected to ${systemAndroidSession.device_id}. Live navigation appears when the session is ready and the stream is exposed.`)
+                                      : 'Start Device will ask the backend to boot or reuse an Android emulator for this preset.'}
+                                  </p>
+                                  <div className="mt-4 rounded-full bg-white px-3 py-1 text-xs font-semibold text-gray-600 shadow-sm ring-1 ring-gray-200">
+                                    {systemAndroidSession
+                                      ? `Active device: ${systemAndroidSession.width} x ${systemAndroidSession.height}`
+                                      : `Selected device: ${SYSTEM_ANDROID_PRESETS.find((preset) => preset.id === systemDevicePreset)?.width || customSystemWidth} x ${SYSTEM_ANDROID_PRESETS.find((preset) => preset.id === systemDevicePreset)?.height || customSystemHeight}`}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="space-y-3 rounded-xl border border-emerald-100 bg-emerald-50/50 p-4">
+                              <div className="flex items-start justify-between gap-3">
+                                <div>
+                                  <p className="font-semibold text-gray-900">System Android Device</p>
+                                  <p className="text-xs text-gray-500">
+                                    Preset: {SYSTEM_ANDROID_PRESETS.find((preset) => preset.id === systemDevicePreset)?.width || customSystemWidth} x {SYSTEM_ANDROID_PRESETS.find((preset) => preset.id === systemDevicePreset)?.height || customSystemHeight}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowSystemDevicePopup(false)}
+                                  className="rounded-lg px-3 py-1 text-sm font-semibold text-gray-500 hover:bg-white"
+                                >
+                                  Close
+                                </button>
+                              </div>
+
+                              <div className="rounded-xl border border-emerald-100 bg-white p-3">
+                                <div className="flex items-start justify-between gap-3">
+                                  <div>
+                                    <p className="text-sm font-semibold text-gray-800">Device Image</p>
+                                    <p className="mt-1 text-xs text-gray-500">
+                                      {selectedSystemImage
+                                        ? `${selectedSystemImage.width} x ${selectedSystemImage.height} - ${selectedSystemImage.status}`
+                                        : 'Image status not loaded'}
+                                    </p>
+                                  </div>
+                                  <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${isSelectedSystemImageInstalled ? 'bg-emerald-100 text-emerald-700' : selectedSystemImage?.status === 'installing' ? 'bg-amber-100 text-amber-700' : 'bg-gray-100 text-gray-600'}`}>
+                                    {isSelectedSystemImageInstalled ? 'Installed' : selectedSystemImage?.status || 'Unknown'}
+                                  </span>
+                                </div>
+                                {selectedSystemImage?.error && <p className="mt-2 text-xs text-red-600">{selectedSystemImage.error}</p>}
+                                <button
+                                  type="button"
+                                  onClick={installSystemDeviceImage}
+                                  disabled={systemImageLoading || selectedSystemImage?.status === 'installing' || isSelectedSystemImageInstalled}
+                                  className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                >
+                                  {selectedSystemImage?.status === 'installing' ? 'Installing Device Image...' : 'Install Device Image'}
+                                </button>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={startSystemDevice}
+                                disabled={appActionLoading || !isSelectedSystemImageInstalled}
+                                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                              >
+                                <Smartphone className="h-4 w-4" />
+                                {systemAndroidSession ? 'Restart Device Session' : 'Start Device'}
+                              </button>
+
+                              <div>
+                                <label className="mb-2 block text-sm font-medium text-gray-700">App Source</label>
+                                <div className="grid grid-cols-2 gap-3">
+                                  <button
+                                    type="button"
+                                    onClick={() => setAppSource('upload')}
+                                    className={`flex items-center gap-2 rounded-2xl border p-3 text-left transition-all ${appSource === 'upload' ? 'border-emerald-500 bg-emerald-50 text-emerald-800 shadow-sm shadow-emerald-100 ring-1 ring-emerald-100' : 'border-gray-200 bg-white text-gray-700 hover:border-emerald-200 hover:bg-white'}`}
+                                  >
+                                    <Upload className="h-5 w-5 shrink-0" />
+                                    <span className="text-sm font-bold">Upload Build</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setAppSource('installed')}
+                                    className={`flex items-center gap-2 rounded-2xl border p-3 text-left transition-all ${appSource === 'installed' ? 'border-emerald-500 bg-emerald-50 text-emerald-800 shadow-sm shadow-emerald-100 ring-1 ring-emerald-100' : 'border-gray-200 bg-white text-gray-700 hover:border-emerald-200 hover:bg-white'}`}
+                                  >
+                                    <CheckCircle2 className="h-5 w-5 shrink-0" />
+                                    <span className="text-sm font-bold">Already Installed</span>
+                                  </button>
+                                </div>
+                              </div>
+
+                              {appSource === 'upload' && (
+                                <div className="rounded-xl border-2 border-dashed border-emerald-300 bg-white p-4 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => appBuildInputRef.current?.click()}
+                                    className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-white px-4 py-2 text-sm font-semibold text-gray-800 hover:bg-emerald-100"
+                                  >
+                                    Choose APK
+                                  </button>
+                                  <p className="mt-2 line-clamp-2 break-all text-xs text-gray-600">{appBuildFile ? appBuildFile.name : 'No build selected'}</p>
+                                  <button
+                                    type="button"
+                                    onClick={installAppBuild}
+                                    disabled={appActionLoading || !appBuildFile || !isSystemSessionReady}
+                                    className="mt-3 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                                  >
+                                    Install Build
+                                  </button>
+                                </div>
+                              )}
+
+                              <div>
+                                <label className="mb-2 block text-sm font-medium text-gray-700">Package Name {appSource === 'upload' ? <span className="px-2 py-0.5 bg-amber-100 text-amber-700 text-xxs rounded-full">auto-filled after install when detectable</span> : ''}</label>
+                                <input
+                                  type="text"
+                                  list="app-identifier-history"
+                                  value={appIdentifier}
+                                  onChange={(e) => setAppIdentifier(e.target.value)}
+                                  placeholder="com.example.app"
+                                  className="w-full rounded-xl border-2 border-gray-200 bg-white px-4 py-3 text-sm outline-none transition-all focus:border-emerald-500"
+                                />
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={launchApp}
+                                disabled={appActionLoading || !isSystemSessionReady}
+                                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60"
+                              >
+                                <Play className="h-4 w-4" />
+                                Launch App
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={captureAppScreenshot}
+                                disabled={appActionLoading || !isSystemSessionReady}
+                                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                              >
+                                <Camera className="h-4 w-4" />
+                                Capture Screenshot
+                              </button>
+
+                              {appCapturedImage && getUploadedAssetUrl(appCapturedImage) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setShowAppScreenshotPreview(true)}
+                                  className="overflow-hidden rounded-xl border border-emerald-200 bg-white text-left shadow-sm"
+                                >
+                                  <img
+                                    src={getUploadedAssetUrl(appCapturedImage)}
+                                    alt="Captured app screenshot preview"
+                                    className="h-40 w-full object-cover object-top"
+                                  />
+                                  <div className="p-2 text-xs font-semibold text-gray-700">Open captured screenshot</div>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {!showCropScreenshotControls && appCapturedImage && getUploadedAssetUrl(appCapturedImage) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAppScreenshotPreview(true)}
+                        className="flex w-full items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-left shadow-sm transition hover:scale-[1.01] hover:shadow-md"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-gray-800">Captured Screenshot preview: {appCapturedImage.filename}</p>
+                        </div>
+                        <img
+                          src={getUploadedAssetUrl(appCapturedImage)}
+                          alt="Captured app screenshot preview"
+                          className="h-12 w-10 shrink-0 rounded-lg border border-emerald-200 bg-white object-cover object-top shadow-sm"
+                        />
+                      </button>
+                    )}
+
+                    {showCropScreenshotControls && appCapturedImage && getUploadedAssetUrl(appCapturedImage) && (
+                      <div className="rounded-xl border border-emerald-100 bg-emerald-50/70 p-2.5">
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <p className="text-sm font-bold text-gray-900">Crop from screenshot</p>
+                          <p className="text-[11px] font-medium text-emerald-700">After Start</p>
+                        </div>
+                        <div className="grid gap-1.5 sm:grid-cols-2">
+                          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-100 bg-white px-2.5 py-2 shadow-sm transition hover:border-emerald-200">
+                            <input
+                              type="checkbox"
+                              checked={excludeTopSystemBar}
+                              onChange={(e) => setExcludeTopSystemBar(e.target.checked)}
+                              className="h-4 w-4 rounded border-gray-300 text-emerald-700 focus:ring-emerald-500"
+                            />
+                            <span className="text-sm font-semibold text-gray-900">Status bar</span>
+                          </label>
+                          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-100 bg-white px-2.5 py-2 shadow-sm transition hover:border-emerald-200">
+                            <input
+                              type="checkbox"
+                              checked={excludeBottomSystemBar}
+                              onChange={(e) => setExcludeBottomSystemBar(e.target.checked)}
+                              className="h-4 w-4 rounded border-gray-300 text-emerald-700 focus:ring-emerald-500"
+                            />
+                            <span className="text-sm font-semibold text-gray-900">Bottom bar</span>
+                          </label>
+                        </div>
+                        {excludeTopSystemBar && (
+                          <div className="mt-2 flex items-center gap-3 rounded-xl border border-emerald-100 bg-white p-2.5">
+                            <label className="min-w-0 flex-1 text-xs font-regular text-gray-900">
+                              Uploaded Figma status bar height
+                            </label>
+                            <div className="flex min-w-0 flex-[1.4] items-center gap-2 rounded-lg border-2 border-gray-200 bg-white px-2.5 py-1.5 focus-within:border-emerald-500">
+                              <input
+                                type="number"
+                                min="0"
+                                max="200"
+                                value={uploadedFigmaStatusBarHeight}
+                                onChange={(e) => setUploadedFigmaStatusBarHeight(e.target.value)}
+                                className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-gray-800 outline-none"
+                              />
+                              <span className="shrink-0 text-xs font-semibold text-gray-500">px</span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {showAppScreenshotPreview && appCapturedImage && getUploadedAssetUrl(appCapturedImage) && (
+                      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4">
+                        <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+                          <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4">
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold text-gray-900">{appCapturedImage.filename}</p>
+                              <p className="text-xs text-gray-500">Captured app screenshot</p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <a
+                                href={getUploadedAssetUrl(appCapturedImage)}
+                                download={appCapturedImage.filename || 'app-screenshot.png'}
+                                className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-sm font-semibold text-emerald-700 hover:bg-emerald-100"
+                              >
+                                <Download className="h-4 w-4" />
+                                Download
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => setShowAppScreenshotPreview(false)}
+                                className="rounded-lg px-3 py-1.5 text-sm font-semibold text-gray-600 hover:bg-gray-100"
+                              >
+                                Close
+                              </button>
+                            </div>
+                          </div>
+                          <div className="overflow-auto bg-slate-100 p-4">
+                            <img
+                              src={getUploadedAssetUrl(appCapturedImage)}
+                              alt="Captured app screenshot full preview"
+                              className="mx-auto max-h-[78vh] max-w-full rounded-xl bg-white object-contain shadow-lg"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                      </>
+                    ) : (
+                      <div className="space-y-4">
+                        <div className="h-44 rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50 flex flex-col items-center justify-center gap-3 px-6 py-4 text-center">
+                          {uploadedAppImage ? (
+                            <div className="flex w-full items-center justify-center gap-3 text-left">
+                              <button
+                                type="button"
+                                onClick={() => setShowUploadedAppPreview(true)}
+                                className="flex min-w-0 max-w-md flex-1 items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-white p-3 shadow-sm transition hover:scale-[1.01] hover:shadow-md"
+                              >
+                                <div className="min-w-0 text-center sm:text-left">
+                                  <div className="truncate text-sm font-semibold text-gray-800">{uploadedAppImage.filename}</div>
+                                  <div className="text-xs text-gray-600">{uploadedAppImage.file_type}</div>
+                                </div>
+                                <img
+                                  src={getUploadedAssetUrl(uploadedAppImage)}
+                                  alt="Uploaded app screenshot preview"
+                                  className="h-12 w-16 shrink-0 rounded-lg border border-emerald-100 bg-white object-cover object-top shadow-sm"
+                                />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={clearUploadedAppImage}
+                                className="shrink-0 px-3 py-2 text-xs font-medium bg-red-100 text-red-700 rounded-lg"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => appUploadInputRef.current?.click()}
+                                className="px-5 py-2 text-sm font-semibold text-gray-800 bg-white border border-emerald-200 rounded-lg shadow-sm hover:bg-emerald-100 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                                disabled={uploadingAppImage}
+                              >
+                                {uploadingAppImage ? 'Uploading...' : 'Click to upload'}
+                              </button>
+                              <p className="text-sm font-medium text-gray-700">or drag and drop</p>
+                              <p className="text-xs text-gray-600">PNG / JPG / JPEG (max 50MB)</p>
+                            </>
+                          )}
+                          <input
+                            ref={appUploadInputRef}
+                            type="file"
+                            accept="image/png,image/jpeg,image/jpg,image/svg+xml"
+                            className="hidden"
+                            onChange={handleAppImageUpload}
+                          />
+                        </div>
+
+                        {!uploadedAppImage && (
+                        <div className="rounded-xl border border-gray-200 bg-gray-50 p-3">
+                          <p className="text-xs font-medium text-gray-700">App upload instructions:</p>
+                          <ol className="mt-1 space-y-1 pl-4 text-xs text-gray-500 list-decimal">
+                            <li>Capture or export the app screen you want to compare.</li>
+                            <li>Make sure it matches the device size used in the Figma frame.</li>
+                            <li>Upload the screenshot here to compare it directly against the design.</li>
+                          </ol>
+                        </div>
+                        )}
+
+                        {showCropScreenshotControls && uploadedAppImage && getUploadedAssetUrl(uploadedAppImage) && (
+                          <div className="rounded-xl border border-emerald-100 bg-emerald-50/70 p-2.5">
+                            <div className="mb-2 flex items-center justify-between gap-2">
+                              <p className="text-sm font-bold text-gray-900">Crop from screenshot</p>
+                              <p className="text-[11px] font-medium text-emerald-700">Device bars</p>
+                            </div>
+                            <div className="grid gap-1.5 sm:grid-cols-2">
+                              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-100 bg-white px-2.5 py-2 shadow-sm transition hover:border-emerald-200">
+                                <input
+                                  type="checkbox"
+                                  checked={excludeTopSystemBar}
+                                  onChange={(e) => setExcludeTopSystemBar(e.target.checked)}
+                                  className="h-4 w-4 rounded border-gray-300 text-emerald-700 focus:ring-emerald-500"
+                                />
+                                <span className="text-sm font-semibold text-gray-900">Status bar</span>
+                              </label>
+                              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-100 bg-white px-2.5 py-2 shadow-sm transition hover:border-emerald-200">
+                                <input
+                                  type="checkbox"
+                                  checked={excludeBottomSystemBar}
+                                  onChange={(e) => setExcludeBottomSystemBar(e.target.checked)}
+                                  className="h-4 w-4 rounded border-gray-300 text-emerald-700 focus:ring-emerald-500"
+                                />
+                                <span className="text-sm font-semibold text-gray-900">Bottom bar</span>
+                              </label>
+                            </div>
+                            {excludeTopSystemBar && (
+                              <div className="mt-2 flex items-center gap-3 rounded-xl border border-emerald-100 bg-white p-2.5">
+                                <label className="min-w-0 flex-1 text-xs font-regular text-gray-900">
+                                  Uploaded Figma status bar height
+                                </label>
+                                <div className="flex min-w-0 flex-[1.4] items-center gap-2 rounded-lg border-2 border-gray-200 bg-white px-2.5 py-1.5 focus-within:border-emerald-500">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="200"
+                                    value={uploadedFigmaStatusBarHeight}
+                                    onChange={(e) => setUploadedFigmaStatusBarHeight(e.target.value)}
+                                    className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-gray-800 outline-none"
+                                  />
+                                  <span className="shrink-0 text-xs font-semibold text-gray-500">px</span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {pendingFigmaHistorySelection && uploadedImage && (
+                  <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+                    <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl">
+                      <div className="border-b border-gray-100 px-5 py-4">
+                        <p className="text-lg font-bold text-gray-900">Replace current Figma upload?</p>
+                        <p className="mt-1 text-sm text-gray-600">
+                          This will replace <span className="font-semibold text-gray-900">{uploadedImage.filename}</span> with <span className="font-semibold text-gray-900">{pendingFigmaHistorySelection.filename}</span>.
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3 p-5">
+                        <div className="rounded-xl border border-gray-200 bg-gray-50 p-2">
+                          <p className="mb-2 text-xs font-semibold text-gray-500">Current</p>
+                          <img
+                            src={getUploadedAssetUrl(uploadedImage)}
+                            alt={uploadedImage.filename}
+                            className="h-28 w-full rounded-lg bg-white object-cover object-top"
+                          />
+                          <p className="mt-2 truncate text-xs font-semibold text-gray-900">{uploadedImage.filename}</p>
+                        </div>
+                        <div className="rounded-xl border border-fuchsia-200 bg-fuchsia-50 p-2">
+                          <p className="mb-2 text-xs font-semibold text-fuchsia-700">New selection</p>
+                          <img
+                            src={getUploadedAssetUrl(pendingFigmaHistorySelection)}
+                            alt={pendingFigmaHistorySelection.filename}
+                            className="h-28 w-full rounded-lg bg-white object-cover object-top"
+                          />
+                          <p className="mt-2 truncate text-xs font-semibold text-gray-900">{pendingFigmaHistorySelection.filename}</p>
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-2 border-t border-gray-100 px-5 py-4">
+                        <button
+                          type="button"
+                          onClick={() => setPendingFigmaHistorySelection(null)}
+                          className="rounded-lg px-4 py-2 text-sm font-semibold text-gray-600 hover:bg-gray-100"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => selectFigmaHistoryImage(pendingFigmaHistorySelection)}
+                          className="rounded-lg bg-fuchsia-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-fuchsia-700"
+                        >
+                          Replace
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {showUploadedFigmaPreview && uploadedImage && getUploadedAssetUrl(uploadedImage) && (
+                  <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4">
+                    <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+                      <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4">
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-gray-900">{uploadedImage.filename}</p>
+                          <p className="text-xs text-gray-500">Uploaded Figma design</p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <a
+                            href={getUploadedAssetUrl(uploadedImage)}
+                            download={uploadedImage.filename || 'uploaded-figma-design.png'}
+                            className="inline-flex items-center gap-2 rounded-lg border border-fuchsia-200 bg-fuchsia-50 px-3 py-1.5 text-sm font-semibold text-fuchsia-700 hover:bg-fuchsia-100"
+                          >
+                            <Download className="h-4 w-4" />
+                            Download
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => setShowUploadedFigmaPreview(false)}
+                            className="rounded-lg px-3 py-1.5 text-sm font-semibold text-gray-600 hover:bg-gray-100"
+                          >
+                            Close
+                          </button>
+                        </div>
+                      </div>
+                      <div className="overflow-auto bg-slate-100 p-4">
+                        <img
+                          src={getUploadedAssetUrl(uploadedImage)}
+                          alt="Uploaded Figma design full preview"
+                          className="mx-auto max-h-[78vh] max-w-full rounded-xl bg-white object-contain shadow-lg"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {showUploadedWebsitePreview && uploadedWebsiteImage && getUploadedAssetUrl(uploadedWebsiteImage) && (
+                  <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4">
+                    <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+                      <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4">
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-gray-900">{uploadedWebsiteImage.filename}</p>
+                          <p className="text-xs text-gray-500">Uploaded website screenshot</p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <a
+                            href={getUploadedAssetUrl(uploadedWebsiteImage)}
+                            download={uploadedWebsiteImage.filename || 'uploaded-website-screenshot.png'}
+                            className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-sm font-semibold text-emerald-700 hover:bg-emerald-100"
+                          >
+                            <Download className="h-4 w-4" />
+                            Download
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => setShowUploadedWebsitePreview(false)}
+                            className="rounded-lg px-3 py-1.5 text-sm font-semibold text-gray-600 hover:bg-gray-100"
+                          >
+                            Close
+                          </button>
+                        </div>
+                      </div>
+                      <div className="overflow-auto bg-slate-100 p-4">
+                        <img
+                          src={getUploadedAssetUrl(uploadedWebsiteImage)}
+                          alt="Uploaded website screenshot full preview"
+                          className="mx-auto max-h-[78vh] max-w-full rounded-xl bg-white object-contain shadow-lg"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {showUploadedAppPreview && uploadedAppImage && getUploadedAssetUrl(uploadedAppImage) && (
+                  <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4">
+                    <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+                      <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4">
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-gray-900">{uploadedAppImage.filename}</p>
+                          <p className="text-xs text-gray-500">Uploaded app screenshot</p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <a
+                            href={getUploadedAssetUrl(uploadedAppImage)}
+                            download={uploadedAppImage.filename || 'uploaded-app-screenshot.png'}
+                            className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-sm font-semibold text-emerald-700 hover:bg-emerald-100"
+                          >
+                            <Download className="h-4 w-4" />
+                            Download
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => setShowUploadedAppPreview(false)}
+                            className="rounded-lg px-3 py-1.5 text-sm font-semibold text-gray-600 hover:bg-gray-100"
+                          >
+                            Close
+                          </button>
+                        </div>
+                      </div>
+                      <div className="overflow-auto bg-slate-100 p-4">
+                        <img
+                          src={getUploadedAssetUrl(uploadedAppImage)}
+                          alt="Uploaded app screenshot full preview"
+                          className="mx-auto max-h-[78vh] max-w-full rounded-xl bg-white object-contain shadow-lg"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
               </div>
             </div>
 
@@ -1337,7 +3258,7 @@ await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout
                 </button>
 
                 {showAdvanced && (
-                  websiteSource === 'url' ? (
+                  implementationTarget === 'website' && websiteSource === 'url' ? (
                     <div className="p-4 bg-white border-t border-gray-200 space-y-4">
                       <div>
                         <label className="text-sm font-medium text-gray-700 mb-2 block">

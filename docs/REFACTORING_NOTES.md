@@ -154,7 +154,7 @@ Added response schemas in `app/models/schemas.py`:
 
 ### 10. Admin Panel Integration ✅
 **Scope Added**:
-- Dedicated `admin-panel/` frontend app (React + TypeScript + Vite)
+- Integrated `frontend/src/admin` frontend routes served at `/admin` (React + TypeScript + Vite)
 - Admin-only route guard and session handling
 - Backend admin API module for user CRUD, password reset, status toggle, and comparison limit updates
 - Comparison quota enforcement in backend compare endpoints (non-bypassable from frontend)
@@ -176,6 +176,17 @@ Documented and aligned implemented capabilities:
 - Exposed in admin settings UI and `/api/v1/admin/config`
 - Compare endpoints now read cooldown window from runtime config
 
+### 14. App Capture and Local Helper Coverage ✅
+- Added `app_endpoints.py` for `/api/v1/app/local/*` and `/api/v1/app/system/*`
+- Added standalone `local-daemon/` helper documentation for browser-direct Android/iOS capture
+- Added System Android session/image endpoint documentation
+- Added copyable local helper install/start commands in the frontend UI
+
+### 15. Max Issue Preview Runtime Config ✅
+- Added DB-backed system config key `max_issue_previews`
+- Exposed in Admin Panel -> Settings and `/api/v1/admin/config`
+- Report generation uses this runtime value to cap issue evidence previews
+
 **New Admin Endpoints**:
 - `GET /api/v1/admin/users`
 - `POST /api/v1/admin/users`
@@ -184,6 +195,20 @@ Documented and aligned implemented capabilities:
 - `PUT /api/v1/admin/users/{user_id}/password`
 - `PATCH /api/v1/admin/users/{user_id}/status`
 - `PATCH /api/v1/admin/users/{user_id}/comparison-limit`
+- `GET /api/v1/admin/config`
+- `PUT /api/v1/admin/config`
+
+**New App Capture Endpoints**:
+- `GET /api/v1/app/local/devices`
+- `POST /api/v1/app/local/install`
+- `POST /api/v1/app/local/launch`
+- `POST /api/v1/app/local/capture`
+- `GET /api/v1/app/system/devices`
+- `GET /api/v1/app/system/images`
+- `POST /api/v1/app/system/session/start`
+- `POST /api/v1/app/system/session/install`
+- `POST /api/v1/app/system/session/launch`
+- `POST /api/v1/app/system/session/capture`
 
 ## File Structure
 

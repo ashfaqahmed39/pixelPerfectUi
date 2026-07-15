@@ -48,15 +48,15 @@ figma-website-diff/
 │   ├── tsconfig.json                # TypeScript config
 │   └── Dockerfile                   # Frontend container
 │
-├── admin-panel/                      # Separate Admin React + Vite App
-│   ├── src/
-│   │   ├── pages/                    # Login, Dashboard, Users
-│   │   ├── components/               # Reusable layout/table/modal components
-│   │   ├── services/                 # API layer for auth + admin endpoints
-│   │   └── context/                  # Admin auth state and guards
-│   ├── package.json
-│   ├── vite.config.ts
-│   └── Dockerfile
+│   │   ├── admin/                    # Integrated admin routes under /admin
+│   │   │   ├── pages/                # Login, Dashboard, Users, Settings
+│   │   │   ├── components/           # Reusable layout/table/modal components
+│   │   │   ├── services/             # API layer for auth + admin endpoints
+│   │   │   └── context/              # Admin auth state and guards
+│
+├── local-daemon/                      # Standalone Local Device Helper
+│   ├── src/server.js                  # Android/iOS local device API
+│   └── scripts/                       # OS background helper installers
 │
 ├── docker-compose.yml               # Multi-container orchestration
 ├── README.md                        # Main documentation
@@ -94,7 +94,7 @@ figma-website-diff/
 - **Animations**: Framer Motion
 
 ### Admin Frontend
-- **Framework**: React 18.2+ (separate app in `admin-panel/`)
+- **Framework**: React 18.2+ (integrated under `frontend/src/admin` and served at `/admin`)
 - **Build Tool**: Vite 5.0+
 - **Language**: TypeScript 5.2+
 - **Styling**: TailwindCSS 3.3+
@@ -104,6 +104,11 @@ figma-website-diff/
 - **Containerization**: Docker
 - **Orchestration**: Docker Compose
 - **Version Control**: Git
+
+### Local Device Helper
+- **Runtime**: Node.js + Express
+- **Purpose**: Browser-accessible helper at `http://127.0.0.1:8765` for user-owned Android devices/emulators and macOS iOS simulators
+- **Background installers**: macOS LaunchAgent, Linux systemd user service, Windows Scheduled Task
 
 ## 🎨 Key Features Implemented
 
@@ -134,6 +139,13 @@ figma-website-diff/
 - ✅ Figma design image upload mode
 - ✅ Website screenshot upload mode
 - ✅ Unified upload API endpoint (`/api/v1/upload/image`)
+
+### 2.2 **App Capture Modes**
+- ✅ App comparison target in the main comparison form
+- ✅ Local Device Helper capture for Android devices/emulators and macOS iOS simulators
+- ✅ Android APK and iOS simulator app install/launch/capture flow for Local mode
+- ✅ System Android presets and backend/daemon-managed Android emulator sessions
+- ✅ App screenshot normalization options for status/navigation bar cropping
 
 ### 3. **Comparison Engine**
 
@@ -176,6 +188,7 @@ figma-website-diff/
 - ✅ DB-backed `system_configs` store
 - ✅ Free comparisons for newly registered users is admin-editable
 - ✅ Figma request cooldown window in seconds is admin-editable
+- ✅ Max issue evidence previews generated per report is admin-editable
 - ✅ Existing users are not automatically modified when defaults change
 
 ### 5. **API & Real-time Updates**
@@ -264,7 +277,7 @@ docker-compose up --build
 
 Access URLs:
 - Main frontend: http://localhost:5173
-- Admin panel: http://localhost:4173
+- Admin panel: http://localhost:5173/admin
 - Backend API: http://localhost:8000
 
 ## 🔧 Configuration Options
@@ -312,11 +325,11 @@ Access URLs:
 - [ ] **Historical Tracking**: Track UI drift over time
 - [ ] **CI/CD Integration**: GitHub Actions, GitLab CI pipelines
 - [ ] **Slack/Discord Webhooks**: Automated notifications
-- [ ] **PDF Export**: Professional comparison reports
+- [x] **PDF Export**: Professional comparison reports
 - [ ] **Annotations**: Allow manual markup of differences
 - [ ] **Redis Caching**: Production-ready job queue
 - [ ] **Celery Workers**: Distributed task processing
-- [ ] **Database**: Persistent storage for comparison history
+- [x] **Database**: PostgreSQL persistent storage for users, jobs, and comparison history
 
 ## 🐛 Known Limitations
 
@@ -324,8 +337,8 @@ Access URLs:
 2. **Website Access**: Target must be publicly accessible
 3. **JavaScript Rendering**: Heavy JS sites may need increased timeout
 4. **Element Matching**: Currently basic; no intelligent pairing
-5. **Responsive Testing**: Single viewport at a time
-6. **Authentication**: No support for password-protected sites
+5. **Responsive Testing**: Supported through responsive comparison, but each run still depends on available design/capture dimensions
+6. **Authentication**: Authenticated website capture requires a user-provided Playwright login script
 7. **Dynamic Content**: May miss A/B tests or personalization
 8. **Font Loading**: External fonts must load within timeout
 
@@ -340,6 +353,12 @@ Access URLs:
 | `DELETE` | `/api/v1/job/{job_id}` | Delete job |
 | `GET` | `/api/v1/health` | Health check |
 | `WS` | `/api/v1/ws/progress/{job_id}` | WebSocket progress stream |
+| `GET` | `/api/v1/app/local/devices` | List local app devices |
+| `POST` | `/api/v1/app/local/install` | Install local app build |
+| `POST` | `/api/v1/app/local/capture` | Capture local app screenshot |
+| `GET` | `/api/v1/app/system/devices` | List System Android presets |
+| `POST` | `/api/v1/app/system/session/start` | Start System Android session |
+| `POST` | `/api/v1/app/system/session/capture` | Capture System Android screenshot |
 
 ## 🎯 Project Status
 
@@ -383,4 +402,4 @@ This is a complete, production-ready codebase. Feel free to:
 
 **Built with ❤️ for Designers, Developers, and QA Teams**
 
-*Last Updated: 2025*
+*Last Updated: 2026*

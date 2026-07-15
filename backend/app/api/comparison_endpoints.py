@@ -20,7 +20,7 @@ from app.models.schemas import (
     JobListItem,
     DeleteResponse
 )
-from app.models.user import UserResponse
+from app.models.user import ComparisonFormDefaultsResponse, UserResponse
 from app.services.auth import get_current_user
 from app.services.user_service import user_db
 from app.services.figma_extractor import (
@@ -111,6 +111,10 @@ def _calculate_detail_score(critical: int, warning: int, info: int) -> float:
     return round(max(0.0, 100.0 - penalty), 1)
 
 
+def _is_app_report(report: DiffReport) -> bool:
+    return getattr(report, "implementation_target", "website") == "app"
+
+
 def _recalculate_report_for_ignored(report: DiffReport, ignored_ids: List[str]) -> DiffReport:
     ignored_set = {str(item) for item in ignored_ids if item}
     existing_ids = {diff.id for diff in report.differences}
@@ -139,7 +143,10 @@ def _recalculate_report_for_ignored(report: DiffReport, ignored_ids: List[str]) 
 
     match_score = old_match
     if report.report_mode != "early_exit":
-        match_score = round(max(0.0, min(100.0, (detail_score * 0.70) + (visual_score * 0.30))), 1)
+        if _is_app_report(report):
+            match_score = round(max(0.0, min(100.0, visual_score)), 1)
+        else:
+            match_score = round(max(0.0, min(100.0, (detail_score * 0.70) + (visual_score * 0.30))), 1)
 
     report.summary.total_differences = len(active)
     report.summary.critical = critical
@@ -239,6 +246,8 @@ async def create_comparison(
         user_id=user_id,
         project_name=None,
         tags=None,
+        implementation_target=request.implementation_target,
+        implementation_source=request.implementation_source,
     )
     
     return ComparisonResponse(
@@ -249,6 +258,12 @@ async def create_comparison(
         report_url=f"/api/v1/report/{job_id}",
         figma_token_cooldown_seconds=figma_token_cooldown_seconds,
     )
+
+
+@router.get("/comparison-form-defaults", response_model=ComparisonFormDefaultsResponse)
+async def get_comparison_form_defaults() -> ComparisonFormDefaultsResponse:
+    """Return public-safe defaults for the comparison form."""
+    return ComparisonFormDefaultsResponse(**system_config_service.get_comparison_form_defaults())
 
 
 @router.post("/compare/cooldown-status")

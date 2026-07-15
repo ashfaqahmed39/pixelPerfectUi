@@ -1,0 +1,17 @@
+venv/
+backend/
+uploads/
+outputs/
+static/
+data/oauth_tokens.json
+
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+.env
+.env.*
+*.log
+.DS_Store

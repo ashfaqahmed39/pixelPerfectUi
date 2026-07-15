@@ -81,35 +81,22 @@ services:
     restart: unless-stopped
     ports:
       - "5173:5173"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./frontend:/app
       - /app/node_modules
     environment:
       - VITE_API_URL=http://localhost:8000
+      - VITE_LOCAL_DAEMON_PROXY_TARGET=${VITE_LOCAL_DAEMON_PROXY_TARGET:-http://host.docker.internal:8765}
     command: npm run dev -- --host
-    depends_on:
-      - backend
-
-  # Admin Panel React App
-  admin-panel:
-    build:
-      context: ./admin-panel
-      dockerfile: Dockerfile
-    container_name: pixel-perfect-admin-panel
-    restart: unless-stopped
-    ports:
-      - "${ADMIN_PANEL_PORT:-4173}:4173"
-    volumes:
-      - ./admin-panel:/app
-      - /app/node_modules
-    environment:
-      - VITE_ADMIN_PORT=4173
-      - VITE_API_BASE_URL=${ADMIN_PANEL_API_BASE_URL:-http://localhost:8000/api/v1}
-      - VITE_AUTH_TOKEN_KEY=${ADMIN_PANEL_AUTH_TOKEN_KEY:-admin_auth_token}
-    command: npm run dev -- --host --port 4173
     depends_on:
       - backend
 
 volumes:
   postgres-data:
   backend-outputs:
+
+networks:
+  default:
+    name: pixel-perfect-ui-network
