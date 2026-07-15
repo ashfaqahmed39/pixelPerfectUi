@@ -7,7 +7,7 @@ from pathlib import Path
 import logging
 
 from app.config import get_settings
-from app.api import admin_endpoints, auth_endpoints, comparison_endpoints, history_endpoints, pdf_endpoints, oauth_endpoints, websocket
+from app.api import admin_endpoints, app_endpoints, auth_endpoints, comparison_endpoints, history_endpoints, pdf_endpoints, oauth_endpoints, websocket
 from app.db.base import init_db
 
 # Configure logging
@@ -104,6 +104,7 @@ app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads"
 # Include routers in priority order
 app.include_router(auth_endpoints.router, prefix=settings.API_V1_PREFIX)
 app.include_router(admin_endpoints.router, prefix=settings.API_V1_PREFIX)
+app.include_router(app_endpoints.router, prefix=settings.API_V1_PREFIX)
 app.include_router(comparison_endpoints.router, prefix=settings.API_V1_PREFIX, tags=["🎨 Comparison", "💚 System"])
 app.include_router(history_endpoints.router, prefix=settings.API_V1_PREFIX, tags=["📊 Reports & History"])
 app.include_router(pdf_endpoints.router, prefix=settings.API_V1_PREFIX, tags=["📄 PDF Export"])

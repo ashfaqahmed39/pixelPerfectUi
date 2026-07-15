@@ -56,6 +56,7 @@ def init_db():
     from . import models  # Import models to register them
     Base.metadata.create_all(bind=engine)
     _ensure_user_schema_columns()
+    _ensure_comparison_schema_columns()
     _ensure_system_config_defaults()
     _seed_default_admin_user()
 
@@ -90,6 +91,44 @@ def _ensure_user_schema_columns():
                 "SET comparison_used = COALESCE(comparison_used, comparison_count, 0), "
                 "comparison_count = COALESCE(comparison_count, comparison_used, 0), "
                 "comparison_limit = COALESCE(comparison_limit, 100)"
+            )
+        )
+
+
+def _ensure_comparison_schema_columns():
+    """Ensure comparisons table has target metadata columns in existing deployments."""
+    inspector = inspect(engine)
+    if "comparisons" not in inspector.get_table_names():
+        return
+
+    existing_columns = {column["name"] for column in inspector.get_columns("comparisons")}
+
+    migrations = []
+    if "implementation_target" not in existing_columns:
+        migrations.append("ALTER TABLE comparisons ADD COLUMN implementation_target VARCHAR(20) NOT NULL DEFAULT 'website'")
+    if "implementation_source" not in existing_columns:
+        migrations.append("ALTER TABLE comparisons ADD COLUMN implementation_source VARCHAR(30) NOT NULL DEFAULT 'website_url'")
+
+    with engine.begin() as connection:
+        for migration_sql in migrations:
+            connection.execute(text(migration_sql))
+
+        connection.execute(
+            text(
+                "UPDATE comparisons "
+                "SET implementation_target = 'website' "
+                "WHERE implementation_target IS NULL OR implementation_target NOT IN ('website', 'app')"
+            )
+        )
+        connection.execute(
+            text(
+                "UPDATE comparisons "
+                "SET implementation_source = CASE "
+                "WHEN implementation_target = 'app' AND website_url LIKE 'file://%' THEN 'app_capture' "
+                "WHEN implementation_target = 'website' AND website_url LIKE 'file://%' THEN 'website_upload' "
+                "ELSE 'website_url' END "
+                "WHERE implementation_source IS NULL "
+                "OR implementation_source NOT IN ('website_url', 'website_upload', 'app_capture', 'app_upload')"
             )
         )
 

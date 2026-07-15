@@ -31,6 +31,14 @@ export interface DiffReportSummary {
 export interface DiffReport {
   job_id: string
   status: string
+  implementation_target?: 'website' | 'app'
+  implementation_source?: 'website_url' | 'website_upload' | 'app_capture' | 'app_upload'
+  run_context?: {
+    implementation_target?: 'website' | 'app'
+    implementation_source?: 'website_url' | 'website_upload' | 'app_capture' | 'app_upload'
+    screenshot_mode?: string
+    login_script_used?: boolean
+  }
   report_version?: string
   report_mode?: 'detailed' | 'early_exit'
   stage_0_basic_match?: boolean

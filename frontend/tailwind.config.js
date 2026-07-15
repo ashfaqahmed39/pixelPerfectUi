@@ -32,6 +32,9 @@ export default {
       animation: {
         'spin-slow': 'spin 3s linear infinite',
       },
+      boxShadow: {
+        soft: '0 10px 30px rgba(50, 75, 130, 0.1)',
+      },
     },
   },
   plugins: [],

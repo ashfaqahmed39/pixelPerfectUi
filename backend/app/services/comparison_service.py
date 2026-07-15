@@ -34,6 +34,8 @@ class ComparisonService:
         figma_url: str,
         website_url: str,
         viewport: Dict[str, int],
+        implementation_target: str = "website",
+        implementation_source: str = "website_url",
         viewport_name: str = "desktop",
         project_name: Optional[str] = None,
         tags: Optional[List[str]] = None,
@@ -58,6 +60,8 @@ class ComparisonService:
                     user_id=user_id,
                     figma_url=figma_url,
                     website_url=website_url,
+                    implementation_target=implementation_target if implementation_target in {"website", "app"} else "website",
+                    implementation_source=implementation_source if implementation_source in {"website_url", "website_upload", "app_capture", "app_upload"} else "website_url",
                     viewport_width=viewport.get("width", 1440),
                     viewport_height=viewport.get("height", 1024),
                     viewport_name=viewport_name,
@@ -174,6 +178,8 @@ class ComparisonService:
                         Comparison.comparison_number,
                         Comparison.figma_url,
                         Comparison.website_url,
+                        Comparison.implementation_target,
+                        Comparison.implementation_source,
                         Comparison.viewport_width,
                         Comparison.viewport_height,
                         Comparison.viewport_name,
@@ -436,6 +442,8 @@ class ComparisonService:
             "comparison_number": comparison.comparison_number,
             "figma_url": comparison.figma_url,
             "website_url": comparison.website_url,
+            "implementation_target": comparison.implementation_target or "website",
+            "implementation_source": comparison.implementation_source or "website_url",
             "viewport_width": comparison.viewport_width,
             "viewport_height": comparison.viewport_height,
             "viewport_name": comparison.viewport_name,
@@ -473,6 +481,12 @@ class ComparisonService:
                     mode = str(run_context.get("screenshot_mode") or "").strip().lower()
                     data["screenshot_mode"] = mode if mode in {"fullpage", "component"} else "fullpage"
                     data["login_script_used"] = bool(run_context.get("login_script_used"))
+                    target = str(run_context.get("implementation_target") or "").strip().lower()
+                    if target in {"website", "app"}:
+                        data["implementation_target"] = target
+                    source = str(run_context.get("implementation_source") or "").strip().lower()
+                    if source in {"website_url", "website_upload", "app_capture", "app_upload"}:
+                        data["implementation_source"] = source
         except Exception:
             data["ignored_count"] = 0
 
@@ -506,11 +520,12 @@ comparison_service = ComparisonService()
 class ComparisonHistory:
     """Backward-compatible wrapper for ComparisonService."""
     
-    def save_comparison(self, job_id: str, figma_url: str, website_url: str, viewport: Dict[str, int], 
+    def save_comparison(self, job_id: str, figma_url: str, website_url: str, viewport: Dict[str, int],
                        viewport_name: str = "desktop", project_name: Optional[str] = None,
-                       tags: Optional[List[str]] = None, user_id: Optional[str] = None) -> str:
+                       tags: Optional[List[str]] = None, user_id: Optional[str] = None,
+                       implementation_target: str = "website", implementation_source: str = "website_url") -> str:
         return comparison_service.save_comparison(
-            job_id, figma_url, website_url, viewport, viewport_name, project_name, tags, user_id
+            job_id, figma_url, website_url, viewport, implementation_target, implementation_source, viewport_name, project_name, tags, user_id
         )
     
     def update_comparison_result(self, job_id: str, match_score: float = 0.0, total_differences: int = 0,

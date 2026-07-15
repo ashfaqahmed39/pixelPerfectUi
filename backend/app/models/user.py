@@ -145,6 +145,10 @@ class AdminSystemConfigResponse(BaseModel):
     admin_comparison_limit: int = Field(..., ge=0)
     figma_request_cooldown_seconds: int = Field(..., ge=0)
     max_issue_previews: int = Field(..., ge=1)
+    default_figma_source: Literal["link", "upload"] = "link"
+    default_implementation_target: Literal["website", "app"] = "website"
+    show_crop_screenshot_controls: bool = False
+    show_crop_figma_status_bar_control: bool = False
 
 
 class AdminSystemConfigUpdateRequest(BaseModel):
@@ -153,3 +157,15 @@ class AdminSystemConfigUpdateRequest(BaseModel):
     admin_comparison_limit: int = Field(..., ge=0)
     figma_request_cooldown_seconds: int = Field(..., ge=0)
     max_issue_previews: int = Field(..., ge=1)
+    default_figma_source: Literal["link", "upload"] = "link"
+    default_implementation_target: Literal["website", "app"] = "website"
+    show_crop_screenshot_controls: bool = False
+    show_crop_figma_status_bar_control: bool = False
+
+
+class ComparisonFormDefaultsResponse(BaseModel):
+    """Public-safe comparison form defaults."""
+    default_figma_source: Literal["link", "upload"] = "link"
+    default_implementation_target: Literal["website", "app"] = "website"
+    show_crop_screenshot_controls: bool = False
+    show_crop_figma_status_bar_control: bool = False

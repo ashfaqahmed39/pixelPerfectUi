@@ -9,6 +9,8 @@ import json
 import shutil
 import threading
 
+from PIL import Image
+
 from app.models.schemas import ProgressUpdate, DiffReport
 from app.services.figma_extractor import FigmaExtractor
 from app.services.web_analyzer import analyze_website_async
@@ -20,6 +22,7 @@ from app.services.user_service import user_db
 from app.config import get_settings
 from app.utils.url_validator import validate_url
 from app.utils.retry_handler import retry_async, NetworkError, get_user_friendly_error
+from app.utils.app_screenshot_normalizer import normalize_app_screenshot
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -29,15 +32,112 @@ _pending_selector_requests: Dict[str, Dict[str, Any]] = {}
 _pending_selector_lock = threading.Lock()
 
 
-def _attach_run_context(report_dict: Optional[Dict[str, Any]], options: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _attach_run_context(
+    report_dict: Optional[Dict[str, Any]],
+    options: Dict[str, Any],
+    implementation_target: Optional[str] = None,
+    implementation_source: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
     if not isinstance(report_dict, dict):
         return report_dict
+    target = implementation_target or str(options.get("implementation_target") or "website")
+    target = target if target in {"website", "app"} else "website"
+    source = implementation_source or str(options.get("implementation_source") or "website_url")
+    source = source if source in {"website_url", "website_upload", "app_capture", "app_upload"} else "website_url"
     run_context = {
         "screenshot_mode": str(options.get("screenshot_mode") or "fullpage").strip().lower() or "fullpage",
         "login_script_used": bool(str(options.get("login_script") or "").strip()),
+        "implementation_target": target,
+        "implementation_source": source,
     }
     report_dict["run_context"] = run_context
+    report_dict["implementation_target"] = run_context["implementation_target"]
+    report_dict["implementation_source"] = run_context["implementation_source"]
     return report_dict
+
+
+def _crop_figma_status_bar_images(
+    figma_data: Dict[str, Any],
+    options: Dict[str, Any],
+    implementation_target: Optional[str],
+) -> Dict[str, Any]:
+    """Crop the configured top status bar from prepared Figma screenshots for app comparisons."""
+    if implementation_target != "app":
+        return {"cropped": False, "reason": "not_app"}
+
+    figma_normalization = options.get("figma_normalization") or {}
+    if not isinstance(figma_normalization, dict) or not figma_normalization.get("crop_status_bar"):
+        return {"cropped": False, "reason": "disabled"}
+
+    try:
+        requested_height = int(figma_normalization.get("status_bar_height") or 0)
+    except (TypeError, ValueError):
+        requested_height = 0
+    crop_height = max(0, min(200, requested_height))
+    if crop_height <= 0:
+        return {"cropped": False, "reason": "empty_height", "status_bar_height_px": crop_height}
+
+    image_exports = figma_data.get("image_exports") or {}
+    if not isinstance(image_exports, dict) or not image_exports:
+        return {"cropped": False, "reason": "missing_image_exports", "status_bar_height_px": crop_height}
+
+    cropped_exports: Dict[str, str] = {}
+    cropped_count = 0
+    for key, image_path in image_exports.items():
+        source_path = Path(str(image_path))
+        if not source_path.exists():
+            cropped_exports[key] = str(image_path)
+            continue
+
+        with Image.open(source_path) as raw_img:
+            img = raw_img.convert("RGB")
+            top_crop = min(crop_height, max(0, img.height - 1))
+            if top_crop <= 0:
+                cropped_exports[key] = str(source_path)
+                continue
+
+            target_path = source_path.with_name(f"{source_path.stem}_figma_status_bar_cropped.png")
+            cropped = img.crop((0, top_crop, img.width, img.height))
+            cropped.save(target_path, "PNG")
+            cropped_exports[key] = str(target_path)
+            cropped_count += 1
+
+    figma_data["image_exports"] = cropped_exports
+    metadata = {
+        "cropped": cropped_count > 0,
+        "status_bar_height_px": crop_height,
+        "cropped_count": cropped_count,
+    }
+    figma_data["metadata"] = {
+        **(figma_data.get("metadata") or {}),
+        "figma_status_bar_crop": metadata,
+    }
+    logger.info("Figma status bar crop applied: %s", metadata)
+    return metadata
+
+
+def _get_visual_similarity_score(report: DiffReport) -> Optional[float]:
+    try:
+        visual_signal = (((report.decision_trace or {}).get("signals") or {}).get("visual_signal"))
+        if visual_signal is None:
+            return None
+        score = float(visual_signal) * 100.0
+        if not (0.0 <= score <= 100.0):
+            return None
+        return round(score, 1)
+    except Exception:
+        return None
+
+
+def _use_visual_score_for_app_report(report: DiffReport) -> DiffReport:
+    if getattr(report, "implementation_target", "website") != "app":
+        return report
+    visual_score = _get_visual_similarity_score(report)
+    if visual_score is None:
+        return report
+    report.summary.match_score = visual_score
+    report.overall_match_score = visual_score
+    return report
 
 
 async def wait_for_selector_choice(
@@ -146,6 +246,8 @@ def enqueue_comparison_job(
     user_id: Optional[str] = None,
     project_name: Optional[str] = None,
     tags: Optional[List[str]] = None,
+    implementation_target: str = "website",
+    implementation_source: str = "website_url",
 ):
     """Run single comparison job in a dedicated daemon thread."""
     def _runner():
@@ -157,6 +259,8 @@ def enqueue_comparison_job(
             user_id=user_id,
             project_name=project_name,
             tags=tags,
+            implementation_target=implementation_target,
+            implementation_source=implementation_source,
         ))
 
     threading.Thread(target=_runner, daemon=True, name=f"comparison-job-{job_id[:8]}").start()
@@ -308,6 +412,7 @@ def _run_visual_enrichment_background(
             output_dir=output_dir,
             job_id=job_id,
         )
+        enriched_report = _use_visual_score_for_app_report(enriched_report)
         logger.info(
             "VisualEnrichmentTiming stage=enrich_report_with_visual elapsed_ms=%d job_id=%s",
             int((time.perf_counter() - visual_compare_start) * 1000),
@@ -334,6 +439,7 @@ def _run_visual_enrichment_background(
                 output_dir=output_dir,
                 job_id=job_id,
             )
+            enriched_report = _use_visual_score_for_app_report(enriched_report)
             logger.info(
                 "VisualEnrichmentTiming stage=issue_preview_enrichment elapsed_ms=%d job_id=%s",
                 int((time.perf_counter() - preview_start) * 1000),
@@ -452,6 +558,7 @@ def _run_issue_preview_enrichment_background(
             output_dir=output_dir,
             job_id=job_id,
         )
+        enriched_report = _use_visual_score_for_app_report(enriched_report)
         logger.info(
             "IssuePreviewTiming stage=issue_preview_enrichment elapsed_ms=%d job_id=%s",
             int((time.perf_counter() - preview_start) * 1000),
@@ -543,7 +650,9 @@ async def process_comparison_job(
     options: dict,
     user_id: Optional[str] = None,
     project_name: Optional[str] = None,
-    tags: Optional[List[str]] = None
+    tags: Optional[List[str]] = None,
+    implementation_target: str = "website",
+    implementation_source: str = "website_url",
 ):
     """
     Background task to process comparison job.
@@ -557,6 +666,10 @@ async def process_comparison_job(
     """
     try:
         _ensure_job_not_cancelled(job_id)
+        implementation_target = implementation_target if implementation_target in {"website", "app"} else "website"
+        implementation_source = implementation_source if implementation_source in {"website_url", "website_upload", "app_capture", "app_upload"} else "website_url"
+        options["implementation_target"] = implementation_target
+        options["implementation_source"] = implementation_source
         
         job_storage.set_progress(job_id, ProgressUpdate(
             job_id=job_id,
@@ -596,7 +709,9 @@ async def process_comparison_job(
             viewport_name="desktop",
             project_name=project_name,
             tags=tags,
-            user_id=user_id
+            user_id=user_id,
+            implementation_target=implementation_target,
+            implementation_source=implementation_source,
         )
         
         await asyncio.sleep(1)  # Allow user to read the message
@@ -787,6 +902,37 @@ async def process_comparison_job(
             if figma_image_task:
                 figma_data["image_exports"] = await figma_image_task
 
+            if implementation_target == "app":
+                app_normalization = options.get("app_normalization") or {}
+                uploaded_figma_status_bar_height = app_normalization.get("uploaded_figma_status_bar_height")
+                normalized_path = website_dir / "app_screenshot_normalized.png"
+                normalization_metadata = normalize_app_screenshot(
+                    figma_data=figma_data,
+                    app_screenshot_path=str(target_path),
+                    output_path=str(normalized_path),
+                    exclude_top_system_bar=bool(app_normalization.get("exclude_top_system_bar", True)),
+                    exclude_bottom_system_bar=bool(app_normalization.get("exclude_bottom_system_bar", True)),
+                    platform=str(app_normalization.get("platform") or "android"),
+                    device_density=float(app_normalization.get("device_density") or 0) or None,
+                    uploaded_figma_status_bar_height=(
+                        int(uploaded_figma_status_bar_height)
+                        if uploaded_figma_status_bar_height is not None
+                        else None
+                    ),
+                )
+                if normalization_metadata.get("normalized"):
+                    website_data["screenshot"] = str(normalized_path)
+                    website_data["screenshot_path"] = str(normalized_path)
+                website_data["metadata"] = {
+                    **website_data.get("metadata", {}),
+                    "raw_screenshot_path": str(target_path),
+                    "normalization": normalization_metadata,
+                    "implementation_target": implementation_target,
+                    "implementation_source": implementation_source,
+                }
+
+        figma_crop_metadata = _crop_figma_status_bar_images(figma_data, options, implementation_target)
+
         logger.info(
             "ParallelTiming stage=figma_website_parallel elapsed_ms=%d job_id=%s website_capture_ms=%d figma_image_export_ms=%d",
             int((time.perf_counter() - parallel_stage_start) * 1000),
@@ -813,6 +959,19 @@ async def process_comparison_job(
         )
 
         report = comparator.compare(figma_data, website_data, output_dir, job_id, include_visual=False)
+        report.implementation_target = implementation_target
+        report.implementation_source = implementation_source
+        normalization_metadata = (website_data.get("metadata") or {}).get("normalization")
+        if normalization_metadata:
+            report.decision_trace = {
+                **(report.decision_trace or {}),
+                "app_normalization": normalization_metadata,
+            }
+        if figma_crop_metadata.get("cropped"):
+            report.decision_trace = {
+                **(report.decision_trace or {}),
+                "figma_status_bar_crop": figma_crop_metadata,
+            }
         has_figma_image = bool(figma_data.get("image_exports"))
         has_website_image = bool(website_data.get("screenshot") or website_data.get("screenshot_path"))
         should_run_visual_enrichment = (
@@ -963,6 +1122,8 @@ async def process_comparison_job(
         error_report = DiffReport(
             job_id=job_id,
             status="failed",
+            implementation_target=implementation_target,
+            implementation_source=implementation_source,
             error=str(e)
         )
         job_storage.set_result(job_id, error_report)

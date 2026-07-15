@@ -74,17 +74,18 @@ docker-compose build backend
 docker-compose up
 ```
 
-### 3. Admin Panel Service
+### 3. Admin Routes
 
-The repository now includes a separate `admin-panel` service in `docker-compose.yml`.
+The admin UI is integrated into the main frontend bundle and is served at `/admin`.
+There is no separate admin Docker service in this branch.
 
 ```bash
-docker-compose up -d backend frontend admin-panel db
+docker-compose up -d backend frontend db
 ```
 
 Access URLs:
 - Main frontend: http://localhost:5173
-- Admin panel: http://localhost:4173
+- Admin panel: http://localhost:5173/admin
 
 ## Additional Troubleshooting
 

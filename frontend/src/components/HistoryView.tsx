@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { Clock, Trash2, ExternalLink, AlertCircle, AlertTriangle, X, Search, BarChart3, Globe, TrendingUp, Layers, Ban, Upload } from 'lucide-react'
+import { Clock, Trash2, ExternalLink, AlertCircle, AlertTriangle, X, Search, BarChart3, Globe, TrendingUp, Layers, Ban, Upload, Smartphone } from 'lucide-react'
 import axios from 'axios'
 import { toast } from 'react-toastify'
 import { useAuth } from '../context/AuthContext'
@@ -9,6 +9,8 @@ interface HistoryItem {
   job_id: string
   figma_url?: string
   website_url: string
+  implementation_target?: 'website' | 'app'
+  implementation_source?: 'website_url' | 'website_upload' | 'app_capture' | 'app_upload'
   viewport_name: string
   viewport_width: number
   viewport_height: number
@@ -274,7 +276,7 @@ export default function HistoryView({ onSelectJob, onClose }: HistoryViewProps) 
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
             <input
               type="text"
-              placeholder="Search by website URL or project name..."
+              placeholder="Search by website/app URL or project name..."
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               className="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white focus:border-violet-500 focus:ring-1 focus:ring-violet-500 transition-all text-sm"
@@ -338,6 +340,10 @@ export default function HistoryView({ onSelectJob, onClose }: HistoryViewProps) 
                   {(() => {
                     const figmaUpload = isUploadPath(item.figma_url)
                     const websiteUpload = isUploadPath(item.website_url)
+                    const target = item.implementation_target === 'app' ? 'app' : 'website'
+                    const source = item.implementation_source || (target === 'app' ? 'app_capture' : (websiteUpload ? 'website_upload' : 'website_url'))
+                    const targetLabel = target === 'app' ? 'App' : 'Website'
+                    const uploadLabel = source === 'app_upload' ? 'App Upload' : source === 'app_capture' ? 'App Capture' : 'Website Upload'
                     return (
                   <div className="flex items-center justify-between">
                     <div className="flex-1 min-w-0">
@@ -345,26 +351,35 @@ export default function HistoryView({ onSelectJob, onClose }: HistoryViewProps) 
                         <span className={`text-lg font-bold ${getScoreColor(item.match_score)}`}>
                           {item.match_score.toFixed(1)}%
                         </span>
-                        <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                          item.status === 'completed' ? 'bg-emerald-100 text-emerald-700' :
-                          item.status === 'failed' ? 'bg-red-100 text-red-700' :
-                          'bg-amber-100 text-amber-700'
-                        }`}>
-                          {item.status}
-                        </span>
                         {item.project_name && (
                           <span className="px-2 py-0.5 bg-violet-100 text-violet-700 rounded-full text-xs font-medium">
                             {item.project_name}
                           </span>
                         )}
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${target === 'app' ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'}`}>
+                          {target === 'app' ? <Smartphone className="w-3 h-3" /> : <Globe className="w-3 h-3" />}
+                          {targetLabel}
+                        </span>
                         {figmaUpload && (
                           <span className="px-2 py-0.5 bg-violet-100 text-violet-700 rounded-full text-xs font-medium">
                             Figma Upload
                           </span>
                         )}
                       </div>
-                      <p className="text-sm text-gray-900 truncate font-medium">
-                        {websiteUpload ? 'Website Upload' : item.website_url}
+                      <p className="text-sm truncate font-medium">
+                        {websiteUpload ? (
+                          <span className="text-gray-900">{uploadLabel}</span>
+                        ) : (
+                          <a
+                            href={item.website_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-blue-600 hover:text-blue-700 hover:underline"
+                            title={item.website_url}
+                          >
+                            {item.website_url}
+                          </a>
+                        )}
                       </p>
                       <div className="flex items-center gap-4 mt-1.5 text-xs text-gray-500">
                         <span className="flex items-center gap-1">

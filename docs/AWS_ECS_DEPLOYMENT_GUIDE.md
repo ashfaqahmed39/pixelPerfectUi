@@ -1,7 +1,7 @@
 # AWS ECS Deployment Guide - Pixel Perfect UI
 
 Complete step-by-step guide to deploy the full Pixel Perfect UI system on AWS using:
-- **Amazon ECS** (Elastic Container Service) for containerized backend, frontend, and admin-panel
+- **Amazon ECS** (Elastic Container Service) for containerized backend and frontend
 - **Amazon RDS** (PostgreSQL) for database
 - **Amazon S3** for profile image storage
 - **Amazon ECR** (Elastic Container Registry) for Docker images
@@ -10,22 +10,17 @@ Complete step-by-step guide to deploy the full Pixel Perfect UI system on AWS us
 
 ## Admin Panel Deployment Addendum
 
-When deploying the dedicated `admin-panel/` app:
-
-1. Create and push an additional ECR image (for admin panel).
-2. Add an ECS task/service for admin panel (port `4173` by default, or host behind ALB path/host routing).
-3. Configure environment variables:
-   - `VITE_API_BASE_URL` (backend API base, e.g. `https://api.yourdomain.com/api/v1`)
-   - `VITE_AUTH_TOKEN_KEY` (e.g. `admin_auth_token`)
-4. Ensure backend `CORS_ORIGINS` includes admin panel origin.
-5. Expose admin panel through a dedicated domain/subdomain (recommended), e.g. `admin.yourdomain.com`.
+The admin UI is integrated into the main frontend bundle and is served under `/admin`.
+Deploy the frontend once and ensure your React Router fallback serves `/admin/*` to `index.html`.
+If you expose admin on a separate domain, route that host to the same frontend service and include the origin in backend `CORS_ORIGINS`.
 
 For Figma uncached/force-refresh cooldown seed default, include:
 
 - `FIGMA_REQUEST_COOLDOWN_SECONDS=120`
+- `MAX_ISSUE_PREVIEWS=80`
 
 This value seeds DB-backed system config on first startup. After deployment,
-admins can change cooldown settings from Admin Panel -> Settings without redeploying.
+admins can change cooldown and issue preview settings from Admin Panel -> Settings without redeploying.
 
 For advanced comparison features, also verify:
 
@@ -33,6 +28,8 @@ For advanced comparison features, also verify:
 - Uploaded image storage (`uploads/images`) is persisted if required
 - Authenticated capture (login script) is permitted by target site security policies
 - CSV issue download is frontend-generated (no additional backend endpoint required)
+- Local Device Helper app capture is browser-direct to each user's computer and is not proxied through ECS
+- System Android mode requires a reachable System Android daemon and the backend `SYSTEM_ANDROID_DAEMON_URL`/token configuration when used
 
 ---
 

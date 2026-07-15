@@ -35,20 +35,24 @@ A powerful Python + FastAPI tool that compares Figma designs with live websites 
 - ✅ **PDF Export** - Download professional PDF reports
 - ✅ **Comparison History** - View and manage past comparisons
 - ✅ **Responsive Mode** - Compare designs across multiple viewports
-- ✅ **Dedicated Admin Panel** - Separate `admin-panel/` React app for admin-only user and quota management
+- ✅ **Integrated Admin Panel** - Admin-only user, quota, and settings management under `/admin`
 - ✅ **Admin User Management APIs** - Create/update users, reset passwords, activate/deactivate accounts, and manage comparison limits
 - ✅ **System Config in Admin Settings** - Update free comparisons for new users without code changes
 - ✅ **Admin Comparison Limit Config** - Manage default admin bootstrap quota from system config
 - ✅ **Configurable Figma Cooldown** - Manage token cooldown window in seconds from admin system config
+- ✅ **Configurable Issue Previews** - Manage max issue evidence previews generated per report
+- ✅ **App Comparison** - Compare Figma designs against Android/iOS app screenshots
+- ✅ **Local Device Helper** - Browser-accessible local helper for Android devices/emulators and macOS iOS simulators
+- ✅ **System Android Mode** - Backend/daemon-managed Android emulator sessions for app screenshots
 
 ## ✨ Features
 
 | Category | Features |
 |----------|----------|
-| **🎯 Comparison** | Color analysis, Typography, Layout & spacing, Dimensions, Pixel-perfect visual diff, Figma image upload mode, Website image upload mode, Selector-based component screenshot mode, Login script injection for authenticated pages |
+| **🎯 Comparison** | Color analysis, Typography, Layout & spacing, Dimensions, Pixel-perfect visual diff, Figma image upload mode, Website image upload mode, Selector-based component screenshot mode, Login script injection for authenticated pages, App screenshot comparison |
 | **🚀 Architecture** | FastAPI backend, React + TailwindCSS frontend, PostgreSQL + SQLAlchemy, Docker support |
 | **📊 Reports** | JSON, HTML, PDF exports, CSV download of found issues, Interactive slider comparison |
-| **🔐 Security** | JWT auth, Email OTP verification, Password reset, Figma OAuth |
+| **🔐 Security** | JWT auth, Email OTP verification, Password reset, Figma OAuth, Google OAuth, admin role guards |
 
 ## 💻 System Requirements
 
@@ -71,7 +75,7 @@ The fastest way to get started:
 git clone <your-repo-url> figma-website-diff
 cd figma-website-diff
 
-# Start all services (PostgreSQL, Backend, Frontend, Admin Panel)
+# Start all services (PostgreSQL, Backend, Frontend)
 docker-compose up -d
 
 # View logs
@@ -80,7 +84,7 @@ docker-compose logs -f
 
 **Access the apps at:**
 - Main app: http://localhost:5173
-- Admin panel: http://localhost:4173
+- Admin panel: http://localhost:5173/admin
 
 ### Manual Setup (macOS/Linux)
 
@@ -108,14 +112,12 @@ python -m uvicorn app.main:app --reload --port 8000 &
 cd ../frontend
 npm install && npm run dev
 
-# Admin Panel (new terminal)
-cd ../admin-panel
-npm install && npm run dev
+# Admin panel is served by the frontend at /admin
 ```
 
 **Access the apps at:**
 - Main app: http://localhost:5173
-- Admin panel: http://localhost:4173
+- Admin panel: http://localhost:5173/admin
 
 ---
 
@@ -287,6 +289,7 @@ docker-compose down -v
 | Service | URL |
 |---------|-----|
 | Frontend | http://localhost:5173 |
+| Admin Panel | http://localhost:5173/admin |
 | Backend API | http://localhost:8000 |
 | API Documentation | http://localhost:8000/api/docs |
 
@@ -321,7 +324,7 @@ DEBUG=True
 # API SETTINGS
 # ===========================================
 API_V1_PREFIX=/api/v1
-CORS_ORIGINS=["http://localhost:3000","http://localhost:5173","http://localhost:4173"]
+CORS_ORIGINS=["http://localhost:3000","http://localhost:5173","https://pixelperfectui.io"]
 
 # Frontend URL (for OAuth redirects)
 FRONTEND_URL=http://localhost:5173
@@ -347,6 +350,14 @@ FIGMA_REDIRECT_URI=http://localhost:8000/api/v1/oauth/callback
 
 # Figma uncached/force-refresh cooldown seed default (seconds)
 FIGMA_REQUEST_COOLDOWN_SECONDS=120
+
+# Maximum issue evidence previews generated per report
+MAX_ISSUE_PREVIEWS=80
+
+# Google OAuth sign-in
+GOOGLE_CLIENT_ID=your_google_client_id
+GOOGLE_CLIENT_SECRET=your_google_client_secret
+GOOGLE_REDIRECT_URI=http://localhost:5173
 
 # ===========================================
 # WEBSITE CAPTURE (Playwright)
@@ -426,6 +437,7 @@ SENDER_NAME=Pixel Perfect UI
 - **Website input modes**: URL capture, or uploaded website screenshot
 - **Authenticated page support**: provide a Playwright login script (`login_script`) to run before capture
 - **Selector mode**: capture a specific component using `screenshot_mode=component` and `component_selector`
+- **App comparison**: use uploaded app screenshots, Local Device Helper capture, or System Android capture as the implementation side
 
 ### 4. Export Options
 
@@ -457,15 +469,29 @@ SENDER_NAME=Pixel Perfect UI
 | `POST` | `/api/v1/compare/cooldown-status` | Get real-time cooldown status for current Figma request |
 | `POST` | `/api/v1/upload/image` | Upload image for Figma/website upload modes |
 | `GET` | `/api/v1/report/{job_id}` | Get comparison report |
+| `POST` | `/api/v1/report/{job_id}/ignore` | Ignore selected report issues and recalculate summary |
+| `POST` | `/api/v1/report/{job_id}/visual-diff/high-res` | Generate high-resolution visual diff artifact |
 | `GET` | `/api/v1/progress/{job_id}` | Get job progress |
 | `GET` | `/api/v1/jobs` | List all jobs |
+| `POST` | `/api/v1/job/{job_id}/cancel` | Cancel a running job |
+| `POST` | `/api/v1/job/{job_id}/selector` | Save/update selector metadata for a job |
 | `GET` | `/api/v1/report/{job_id}/pdf` | Download PDF report |
 | `GET` | `/api/v1/history` | Get comparison history |
 | `POST` | `/api/v1/auth/login` | User login |
+| `POST` | `/api/v1/auth/admin/login` | Admin login |
 | `POST` | `/api/v1/auth/signup/request-otp` | Request signup OTP |
+| `GET` | `/api/v1/auth/google/login` | Start Google OAuth login |
 | `GET` | `/api/v1/oauth/authorize` | Start Figma OAuth |
 | `GET` | `/api/v1/admin/config` | Get admin-editable runtime settings |
 | `PUT` | `/api/v1/admin/config` | Update admin-editable runtime settings |
+| `GET` | `/api/v1/app/local/devices` | List backend-visible local Android/iOS devices |
+| `POST` | `/api/v1/app/local/install` | Install local Android APK or iOS simulator app bundle |
+| `POST` | `/api/v1/app/local/launch` | Launch locally installed app |
+| `POST` | `/api/v1/app/local/capture` | Capture local app screenshot |
+| `GET` | `/api/v1/app/system/devices` | List System Android presets/status |
+| `POST` | `/api/v1/app/system/session/start` | Start System Android emulator session |
+| `POST` | `/api/v1/app/system/session/install` | Install APK into System Android session |
+| `POST` | `/api/v1/app/system/session/capture` | Capture System Android screenshot |
 
 ### API Example
 
@@ -525,8 +551,10 @@ figma-website-diff/
 ├── backend/
 │   ├── app/
 │   │   ├── api/
-│   │   │   ├── endpoints.py         # REST API routes
+│   │   │   ├── comparison_endpoints.py # Comparison REST API routes
 │   │   │   ├── auth_endpoints.py    # Authentication routes
+│   │   │   ├── app_endpoints.py     # App capture routes
+│   │   │   ├── admin_endpoints.py   # Admin routes
 │   │   │   └── websocket.py         # WebSocket for progress
 │   │   ├── services/
 │   │   │   ├── figma_extractor.py   # Figma API client
@@ -534,7 +562,7 @@ figma-website-diff/
 │   │   │   ├── web_analyzer.py      # Playwright website capture
 │   │   │   ├── comparator.py        # Comparison engine
 │   │   │   ├── job_storage.py       # Redis/in-memory job storage
-│   │   │   ├── database.py          # SQLite history storage
+│   │   │   ├── system_config_service.py # DB-backed runtime config
 │   │   │   └── report_generator.py  # Report generation
 │   │   ├── models/
 │   │   │   └── schemas.py           # Pydantic models
@@ -558,6 +586,7 @@ figma-website-diff/
 │   ├── package.json
 │   └── vite.config.ts
 │
+├── local-daemon/                    # Standalone Local Device Helper
 ├── docker-compose.yml
 └── README.md
 ```
@@ -575,6 +604,8 @@ figma-website-diff/
 | **Playwright fails** | Run `playwright install --with-deps chromium` |
 | **Redis connection refused** | Install Redis or ignore (falls back to in-memory) |
 | **Python 3.14 errors** | Use Python 3.11-3.13 instead |
+| **Local helper not reachable** | Start `local-daemon` with `npm start` or install the OS background helper |
+| **No Android devices in Local mode** | Run `adb devices` and check `http://127.0.0.1:8765/diagnostics` |
 
 ### Playwright Installation
 

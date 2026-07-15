@@ -11,7 +11,7 @@ import AuthPage from './components/AuthPage'
 import ForgotPasswordPage from './components/ForgotPasswordPage'
 import ResetPasswordPage from './components/ResetPasswordPage'
 import PortfolioLandingPage from './components/PortfolioLandingPage'
-import AdminPanel from './components/AdminPanel'
+import AdminApp from './admin/App'
 import NotFoundPage from './components/NotFoundPage'
 
 type AuthView = 'login' | 'forgot-password' | 'reset-password'
@@ -28,12 +28,15 @@ export interface CachedFormData {
   figmaToken: string
   figmaNodeId?: string
   websiteUrl: string
+  implementationTarget?: 'website' | 'app'
+  implementationSource?: 'website_url' | 'website_upload' | 'app_capture' | 'app_upload'
   viewportWidth: string
   viewportHeight: string
   comparisonMode: string
   screenshotMode?: 'fullpage' | 'component'
   componentSelector?: string
   loginScript?: string
+  uploadedFigmaStatusBarHeight?: string
 }
 
 function MainApp() {
@@ -175,6 +178,10 @@ function MainApp() {
     )
   }
 
+  if (location.pathname.startsWith('/admin')) {
+    return <AdminApp />
+  }
+
   // Show auth page if not authenticated
   if (!isAuthenticated) {
     if (location.pathname === '/') {
@@ -233,10 +240,6 @@ function MainApp() {
                 onShowHistory={() => setShowHistory(true)}
               />
             }
-          />
-          <Route
-            path="/admin"
-            element={user?.role === 'admin' ? <AdminPanel /> : <Navigate to={HOME_PATH} replace />}
           />
           <Route
             path="/comparing-steps/:jobId"

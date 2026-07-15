@@ -27,6 +27,22 @@ MAX_ISSUE_PREVIEWS_KEY = "max_issue_previews"
 DEFAULT_MAX_ISSUE_PREVIEWS = int((os.getenv("MAX_ISSUE_PREVIEWS") or "80").strip() or "80")
 MAX_ISSUE_PREVIEWS_DESCRIPTION = "Maximum number of issue evidence previews generated per report"
 
+DEFAULT_FIGMA_SOURCE_KEY = "default_figma_source"
+DEFAULT_FIGMA_SOURCE = (os.getenv("DEFAULT_FIGMA_SOURCE") or "link").strip().lower() or "link"
+DEFAULT_FIGMA_SOURCE_DESCRIPTION = "Default Figma input tab for comparison form"
+
+DEFAULT_IMPLEMENTATION_TARGET_KEY = "default_implementation_target"
+DEFAULT_IMPLEMENTATION_TARGET = (os.getenv("DEFAULT_IMPLEMENTATION_TARGET") or "website").strip().lower() or "website"
+DEFAULT_IMPLEMENTATION_TARGET_DESCRIPTION = "Default implementation target tab for comparison form"
+
+SHOW_CROP_SCREENSHOT_CONTROLS_KEY = "show_crop_screenshot_controls"
+DEFAULT_SHOW_CROP_SCREENSHOT_CONTROLS = (os.getenv("SHOW_CROP_SCREENSHOT_CONTROLS") or "false").strip().lower() in {"1", "true", "yes", "on"}
+SHOW_CROP_SCREENSHOT_CONTROLS_DESCRIPTION = "Whether app screenshot crop controls are visible in comparison form"
+
+SHOW_CROP_FIGMA_STATUS_BAR_CONTROL_KEY = "show_crop_figma_status_bar_control"
+DEFAULT_SHOW_CROP_FIGMA_STATUS_BAR_CONTROL = (os.getenv("SHOW_CROP_FIGMA_STATUS_BAR_CONTROL") or "false").strip().lower() in {"1", "true", "yes", "on"}
+SHOW_CROP_FIGMA_STATUS_BAR_CONTROL_DESCRIPTION = "Whether Figma status bar crop controls are visible in comparison form"
+
 
 SYSTEM_CONFIG_DEFAULTS: Dict[str, Dict[str, str]] = {
     FREE_COMPARISONS_FOR_NEW_USER_KEY: {
@@ -44,6 +60,22 @@ SYSTEM_CONFIG_DEFAULTS: Dict[str, Dict[str, str]] = {
     MAX_ISSUE_PREVIEWS_KEY: {
         "value": str(max(DEFAULT_MAX_ISSUE_PREVIEWS, 1)),
         "description": MAX_ISSUE_PREVIEWS_DESCRIPTION,
+    },
+    DEFAULT_FIGMA_SOURCE_KEY: {
+        "value": DEFAULT_FIGMA_SOURCE if DEFAULT_FIGMA_SOURCE in {"link", "upload"} else "link",
+        "description": DEFAULT_FIGMA_SOURCE_DESCRIPTION,
+    },
+    DEFAULT_IMPLEMENTATION_TARGET_KEY: {
+        "value": DEFAULT_IMPLEMENTATION_TARGET if DEFAULT_IMPLEMENTATION_TARGET in {"website", "app"} else "website",
+        "description": DEFAULT_IMPLEMENTATION_TARGET_DESCRIPTION,
+    },
+    SHOW_CROP_SCREENSHOT_CONTROLS_KEY: {
+        "value": "true" if DEFAULT_SHOW_CROP_SCREENSHOT_CONTROLS else "false",
+        "description": SHOW_CROP_SCREENSHOT_CONTROLS_DESCRIPTION,
+    },
+    SHOW_CROP_FIGMA_STATUS_BAR_CONTROL_KEY: {
+        "value": "true" if DEFAULT_SHOW_CROP_FIGMA_STATUS_BAR_CONTROL else "false",
+        "description": SHOW_CROP_FIGMA_STATUS_BAR_CONTROL_DESCRIPTION,
     },
 }
 
@@ -65,6 +97,15 @@ class SystemConfigService:
             return int(value)
         except Exception:  # noqa: BLE001
             return default
+
+    @staticmethod
+    def _parse_bool(value: str, default: bool = False) -> bool:
+        normalized = str(value or "").strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off"}:
+            return False
+        return default
 
     def get_free_comparisons_for_new_user(self) -> int:
         """Read free comparison default for new signups from DB."""
@@ -168,15 +209,42 @@ class SystemConfigService:
                 repo.get_value(MAX_ISSUE_PREVIEWS_KEY, str(max(DEFAULT_MAX_ISSUE_PREVIEWS, 1))) or "",
                 max(DEFAULT_MAX_ISSUE_PREVIEWS, 1),
             )
+            default_figma_source = str(repo.get_value(DEFAULT_FIGMA_SOURCE_KEY, "link") or "link").strip().lower()
+            if default_figma_source not in {"link", "upload"}:
+                default_figma_source = "link"
+            default_implementation_target = str(repo.get_value(DEFAULT_IMPLEMENTATION_TARGET_KEY, "website") or "website").strip().lower()
+            if default_implementation_target not in {"website", "app"}:
+                default_implementation_target = "website"
+            show_crop_screenshot_controls = self._parse_bool(
+                repo.get_value(SHOW_CROP_SCREENSHOT_CONTROLS_KEY, "false") or "false",
+                False,
+            )
+            show_crop_figma_status_bar_control = self._parse_bool(
+                repo.get_value(SHOW_CROP_FIGMA_STATUS_BAR_CONTROL_KEY, "false") or "false",
+                False,
+            )
 
             return {
                 "free_comparisons_for_new_user": max(free_limit, 0),
                 "admin_comparison_limit": max(admin_limit, 0),
                 "figma_request_cooldown_seconds": max(figma_request_cooldown_seconds, 0),
                 "max_issue_previews": max(max_issue_previews, 1),
+                "default_figma_source": default_figma_source,
+                "default_implementation_target": default_implementation_target,
+                "show_crop_screenshot_controls": show_crop_screenshot_controls,
+                "show_crop_figma_status_bar_control": show_crop_figma_status_bar_control,
             }
         finally:
             db.close()
+
+    def get_comparison_form_defaults(self) -> Dict[str, Any]:
+        config = self.get_admin_config()
+        return {
+            "default_figma_source": config["default_figma_source"],
+            "default_implementation_target": config["default_implementation_target"],
+            "show_crop_screenshot_controls": config["show_crop_screenshot_controls"],
+            "show_crop_figma_status_bar_control": config["show_crop_figma_status_bar_control"],
+        }
 
     def update_admin_config(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Update admin-editable configuration values."""
@@ -196,6 +264,17 @@ class SystemConfigService:
         if max_issue_previews < 1:
             raise ValueError("max_issue_previews must be at least 1")
 
+        default_figma_source = str(payload.get("default_figma_source") or "link").strip().lower()
+        if default_figma_source not in {"link", "upload"}:
+            raise ValueError("default_figma_source must be 'link' or 'upload'")
+
+        default_implementation_target = str(payload.get("default_implementation_target") or "website").strip().lower()
+        if default_implementation_target not in {"website", "app"}:
+            raise ValueError("default_implementation_target must be 'website' or 'app'")
+
+        show_crop_screenshot_controls = bool(payload.get("show_crop_screenshot_controls", False))
+        show_crop_figma_status_bar_control = bool(payload.get("show_crop_figma_status_bar_control", False))
+
         db = self._get_db()
         try:
             repo = SystemConfigRepository(db)
@@ -212,6 +291,18 @@ class SystemConfigService:
                 MAX_ISSUE_PREVIEWS_KEY,
                 str(max_issue_previews),
                 MAX_ISSUE_PREVIEWS_DESCRIPTION,
+            )
+            repo.set_value(DEFAULT_FIGMA_SOURCE_KEY, default_figma_source, DEFAULT_FIGMA_SOURCE_DESCRIPTION)
+            repo.set_value(DEFAULT_IMPLEMENTATION_TARGET_KEY, default_implementation_target, DEFAULT_IMPLEMENTATION_TARGET_DESCRIPTION)
+            repo.set_value(
+                SHOW_CROP_SCREENSHOT_CONTROLS_KEY,
+                "true" if show_crop_screenshot_controls else "false",
+                SHOW_CROP_SCREENSHOT_CONTROLS_DESCRIPTION,
+            )
+            repo.set_value(
+                SHOW_CROP_FIGMA_STATUS_BAR_CONTROL_KEY,
+                "true" if show_crop_figma_status_bar_control else "false",
+                SHOW_CROP_FIGMA_STATUS_BAR_CONTROL_DESCRIPTION,
             )
             return self.get_admin_config()
         finally:

@@ -16,6 +16,8 @@ interface ReportDisplayProps {
     figmaToken: string
     figmaNodeId?: string
     websiteUrl: string
+    implementationTarget?: 'website' | 'app'
+    implementationSource?: 'website_url' | 'website_upload' | 'app_capture' | 'app_upload'
     viewportWidth: string
     viewportHeight: string
     comparisonMode: string
@@ -151,7 +153,7 @@ export default function ReportDisplay({
   const [overlayOpacity, setOverlayOpacity] = useState(50)
   const [diffLoading, setDiffLoading] = useState(false)
   const [visualModeLoading, setVisualModeLoading] = useState(false)
-  const [diffThreshold, setDiffThreshold] = useState(60)
+  const [diffThreshold, setDiffThreshold] = useState(20)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [figmaImageError, setFigmaImageError] = useState(false)
   const [websiteImageError, setWebsiteImageError] = useState(false)
@@ -708,18 +710,34 @@ export default function ReportDisplay({
   }, [jobId, report?.visual_processing, report?.visual_status, report?.issue_preview_processing, report?.issue_preview_status])
 
   const stage0ReasonCode = report?.early_exit_reason?.code
-  const isEarlyExit = report?.report_mode === 'early_exit' || stage0ReasonCode === 'FULLY_MISMATCHED'
-  const hasStage0LowConfidence = !isEarlyExit && report?.stage_0_basic_match === false
+  const implementationTarget = report?.implementation_target || report?.run_context?.implementation_target || retryFormData?.implementationTarget || 'website'
+  const targetLabel = implementationTarget === 'app' ? 'App' : 'Website'
+  const targetLower = implementationTarget === 'app' ? 'app' : 'website'
   const stage0Signals = (report?.decision_trace as any)?.signals || {}
   const stage0Trace = (report?.decision_trace as any) || {}
+  const stage0VisualScore = Number(stage0Signals?.visual_signal)
+  const hasAppVisualStage0Match = implementationTarget === 'app' && Number.isFinite(stage0VisualScore) && stage0VisualScore >= 0.40
+  const rawEarlyExit = report?.report_mode === 'early_exit' || stage0ReasonCode === 'FULLY_MISMATCHED'
+  const isEarlyExit = rawEarlyExit && implementationTarget !== 'app' && !hasAppVisualStage0Match
+  const appStage0ReasonCode = String(stage0Trace?.reason_code || '').toUpperCase()
+  const appStage0ShouldEarlyExit = stage0Trace?.should_early_exit === true
+  const hasAppStage0Mismatch = implementationTarget === 'app' && !isEarlyExit && (
+    (report?.stage_0_basic_match === false && !hasAppVisualStage0Match) ||
+    appStage0ReasonCode === 'FULLY_MISMATCHED' ||
+    appStage0ShouldEarlyExit
+  ) && !hasAppVisualStage0Match
+  const hasStage0LowConfidence = implementationTarget !== 'app' && !isEarlyExit && report?.stage_0_basic_match === false
   const stage0LayoutScore = Number(stage0Signals?.layout_signal)
   const stage0TextOverlapScore = Number(stage0Signals?.text_overlap_signal)
   const stage0MatchedRatioScore = Number(stage0Signals?.matched_ratio_signal)
-  const stage0VisualScore = Number(stage0Signals?.visual_signal)
   const stage0Confidence = String(stage0Trace?.confidence || '').toLowerCase()
-  const currentActiveDifferenceCount = (report?.differences || []).filter((diff) => !ignoredDifferenceIds.has(diff.id)).length
+  const reportDifferences = report?.differences || []
+  const visibleReportDifferences = hasAppVisualStage0Match
+    ? reportDifferences.filter((diff) => diff.element_name !== 'Global UI Match Gate')
+    : reportDifferences
+  const currentActiveDifferenceCount = visibleReportDifferences.filter((diff) => !ignoredDifferenceIds.has(diff.id)).length
   const hasDifferences = currentActiveDifferenceCount > 0
-  const hasDeveloperViewContent = (report?.differences?.length ?? 0) > 0
+  const hasDeveloperViewContent = visibleReportDifferences.length > 0
   const canDownloadCsv = hasDifferences
 
   const shouldShowVisualModeLoader =
@@ -751,7 +769,7 @@ export default function ReportDisplay({
       return
     }
 
-    const header = ['SL', 'Severity', 'Type', 'Description', 'Selector', 'Figma Value', 'Website Value']
+    const header = ['SL', 'Severity', 'Type', 'Description', 'Selector', 'Figma Value', `${targetLabel} Value`]
     const rows = exportableDifferences.map((diff, index) => [
       String(index + 1),
       diff.severity || '',
@@ -834,8 +852,8 @@ export default function ReportDisplay({
         setRetryingSelector(null)
         setError(null)
         setLoading(true)
-        setProgressMessage('Step 2 of 4: Selector received, continuing website capture...')
-        setCurrentStep('website capture')
+        setProgressMessage(`Step 2 of 4: Selector received, continuing ${targetLower} capture...`)
+        setCurrentStep(`${targetLower} capture`)
         toast.success('Selector accepted. Continuing without restarting.')
         return
       }
@@ -921,6 +939,8 @@ export default function ReportDisplay({
           type: 'url',
           value: retryFormData.websiteUrl,
         },
+        implementation_target: retryFormData.implementationTarget || 'website',
+        implementation_source: retryFormData.implementationSource || 'website_url',
         options: {
           viewport: {
             width: safeWidth,
@@ -1007,7 +1027,7 @@ export default function ReportDisplay({
 
           {/* Helpful tip */}
           <p className="text-xs text-gray-400 mt-6">
-            This may take a minute. Please wait while we analyze your design and website.
+            This may take a minute. Please wait while we analyze your design and {targetLower}.
           </p>
 
           {showLiveSelectorPicker && (
@@ -1160,7 +1180,7 @@ export default function ReportDisplay({
     } else if (isTimeout) {
       errorTitle = 'Request Timed Out'
       errorDescription = 'The request took too long to complete.'
-      suggestion = 'Try with a smaller frame or check if the website is accessible.'
+      suggestion = `Try with a smaller frame or check if the ${targetLower} is accessible.`
       icon = '⏱️'
     }
     
@@ -1236,8 +1256,8 @@ export default function ReportDisplay({
   }
 
   const { summary } = report
-  const ignoredDifferences = (report.differences || []).filter((diff) => ignoredDifferenceIds.has(diff.id))
-  const activeDifferences = (report.differences || []).filter((diff) => !ignoredDifferenceIds.has(diff.id))
+  const ignoredDifferences = visibleReportDifferences.filter((diff) => ignoredDifferenceIds.has(diff.id))
+  const activeDifferences = visibleReportDifferences.filter((diff) => !ignoredDifferenceIds.has(diff.id))
   const metricsGridClass = ignoredDifferences.length > 0 ? 'grid-cols-2 md:grid-cols-5' : 'grid-cols-2 md:grid-cols-4'
 
   const countBySeverity = (severity: 'critical' | 'warning' | 'info') =>
@@ -1266,7 +1286,13 @@ export default function ReportDisplay({
   }
 
   const calculateAdjustedMatchScore = (): number => {
-    if (report.report_mode === 'early_exit') return summary.match_score
+    if (report.report_mode === 'early_exit' && !(implementationTarget === 'app' && hasAppVisualStage0Match)) return summary.match_score
+
+    if (implementationTarget === 'app') {
+      const visual = inferVisualScore()
+      if (Number.isFinite(visual)) return Number((visual as number).toFixed(1))
+      return Number(summary.match_score.toFixed(1))
+    }
 
     const penalty = activeDifferences.reduce((acc, diff) => {
       const severity = String(diff.severity).toLowerCase()
@@ -1386,11 +1412,24 @@ export default function ReportDisplay({
               {isEarlyExit && (
                 <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3">
                   <p className="text-sm font-semibold text-rose-700">
-                    {report.early_exit_reason?.message || 'Design appears structurally different from the website'}
+                    {report.early_exit_reason?.message || `Design appears structurally different from the ${targetLower}`}
                   </p>
                   <p className="text-xs text-rose-600 mt-1">
                     Stage-0 basic match gate failed. Detailed QA checks were skipped to avoid noisy results.
                   </p>
+                </div>
+              )}
+              {hasAppStage0Mismatch && (
+                <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 flex gap-3">
+                  <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-sm font-semibold text-amber-800">
+                      Warning: images are not same
+                    </p>
+                    <p className="text-xs text-amber-700 mt-1">
+                      Stage 0 check found that the Figma design and app screenshot do not appear to be the same screen.
+                    </p>
+                  </div>
                 </div>
               )}
               {hasStage0LowConfidence && (
@@ -1665,7 +1704,7 @@ export default function ReportDisplay({
                       </div>
                       <div className="flex items-center gap-2">
                         <div className="w-3 h-3 rounded-full bg-emerald-500"></div>
-                        <span>Website (Overlay)</span>
+                        <span>{targetLabel} (Overlay)</span>
                       </div>
                     </div>
                   )}
@@ -1677,7 +1716,7 @@ export default function ReportDisplay({
                       </div>
                       <div className="flex items-center gap-2">
                         <div className="w-3 h-3 rounded-full bg-blue-500"></div>
-                        <span>Only in Website (Blue)</span>
+                        <span>Only in {targetLabel} (Blue)</span>
                       </div>
                       <div className="flex items-center gap-2">
                         <div className="w-3 h-3 rounded-full bg-white ring-1 ring-gray-600"></div>
@@ -1706,7 +1745,7 @@ export default function ReportDisplay({
               <div className="flex justify-between text-sm text-gray-500 px-2">
                 <span className="text-purple-600 font-medium">← Figma</span>
                 <span>Split: {Math.round(splitPosition)}% / {Math.round(100 - splitPosition)}%</span>
-                <span className="text-emerald-600 font-medium">Website →</span>
+                <span className="text-emerald-600 font-medium">{targetLabel} →</span>
               </div>
               
               {/* Split Container */}
@@ -1725,11 +1764,11 @@ export default function ReportDisplay({
                   }
                 }}
               >
-                {/* Website Image (Right side - base layer, in document flow) */}
+                {/* Target Image (Right side - base layer, in document flow) */}
                 <img
                   ref={websiteImageRef}
                   src={report.website_screenshot_url}
-                  alt="Website"
+                  alt={targetLabel}
                   className="w-full h-auto block"
                   onError={() => setWebsiteImageError(true)}
                   onLoad={(e) => {
@@ -1791,10 +1830,10 @@ export default function ReportDisplay({
                     onChange={(e) => setOverlayOpacity(Number(e.target.value))}
                     className="w-full h-2 bg-gradient-to-r from-purple-500 to-emerald-500 rounded-lg appearance-none cursor-pointer slider-thumb"
                   />
-                  <span className="text-xs text-emerald-600 font-medium whitespace-nowrap">Website</span>
+                  <span className="text-xs text-emerald-600 font-medium whitespace-nowrap">{targetLabel}</span>
                 </div>
                 <p className="text-xs text-gray-400 mt-2 text-center">
-                  Drag the slider to blend between Figma design and website screenshot
+                  Drag the slider to blend between Figma design and {targetLower} screenshot
                 </p>
               </div>
               
@@ -1807,11 +1846,12 @@ export default function ReportDisplay({
                   className="w-full h-auto"
                   onError={() => setFigmaImageError(true)}
                 />
-                {/* Overlay Layer - Website */}
+                {/* Overlay Layer - Target */}
                 <img
                   src={report.website_screenshot_url}
-                  alt="Website"
-                  className="absolute top-0 left-0 w-full h-full object-cover object-top"
+                  alt={targetLabel}
+                  // className="absolute top-0 left-0 w-full h-full object-cover object-top"
+                  className="absolute top-0 left-0 w-full h-auto object-top"
                   style={{ opacity: overlayOpacity / 100 }}
                   onError={() => setWebsiteImageError(true)}
                 />
@@ -1881,12 +1921,12 @@ export default function ReportDisplay({
               </div>
               <div className="rounded-lg overflow-hidden border-2 border-gray-200">
                 <div className="bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2">
-                  <span className="text-sm font-medium text-white">Website</span>
+                  <span className="text-sm font-medium text-white">{targetLabel}</span>
                 </div>
                 {report.website_screenshot_url && !websiteImageError ? (
                   <img 
                     src={report.website_screenshot_url} 
-                    alt="Website" 
+                    alt={targetLabel}
                     className="w-full h-auto"
                     onError={() => setWebsiteImageError(true)}
                   />
@@ -1909,11 +1949,12 @@ export default function ReportDisplay({
               {/* Differences List */}
               <div ref={differencesSectionRef} id="detected-differences">
                 <DiffViewer
-                  differences={report.differences}
+                  differences={visibleReportDifferences}
                   activeFilter={diffFilter}
                   onFilterChange={setDiffFilter}
                   ignoredDifferenceIds={ignoredDifferenceIds}
                   onToggleIgnore={toggleIgnoreDifference}
+                  targetLabel={targetLabel}
                 />
               </div>
             </>

@@ -24,6 +24,7 @@ Includes keys for:
 - `free_comparisons_for_new_user`
 - `admin_comparison_limit`
 - `figma_request_cooldown_seconds`
+- `max_issue_previews`
 
 ## Feature Note: Upload/Selector/Login Script/CSV
 
@@ -33,6 +34,7 @@ These features are implemented in service and UI layers and generally do not req
 - Login script injection for website capture
 - Selector-based component screenshot mode
 - CSV download of issues from report UI
+- App screenshot comparison through Local Device Helper or System Android capture
 
 ## Prerequisites
 - PostgreSQL database running

@@ -47,9 +47,9 @@ docker-compose up -d
 
 ### 5. Access the Applications
 - **Frontend**: http://localhost:5173
-- **Admin Panel**: http://localhost:4173
+- **Admin Panel**: http://localhost:5173/admin
 - **Backend API**: http://localhost:8000
-- **API Documentation**: http://localhost:8000/docs
+- **API Documentation**: http://localhost:8000/api/docs
 - **PostgreSQL**: localhost:5432
 
 ## Services
@@ -60,14 +60,15 @@ docker-compose up -d
 - Built with React, TypeScript, TailwindCSS
 
 ### Admin Panel (React + Vite)
-- Port: 4173
-- Separate app in `admin-panel/`
-- Admin login, dashboard, and user management
+- Served by the main frontend at `/admin`
+- Source lives in `frontend/src/admin`
+- Admin login, dashboard, users, and settings pages
 - Uses backend admin APIs (`/api/v1/admin/*`)
 - Includes Settings page for DB-backed system config:
   - free comparisons for new users
   - admin comparison limit (bootstrap default admin quota)
   - Figma request cooldown window in seconds
+  - max issue evidence image previews per report
 
 ### Backend (FastAPI)
 - Port: 8000
@@ -82,6 +83,9 @@ docker-compose up -d
 - Website input supports URL capture and uploaded screenshot
 - Optional login script injection before screenshot capture
 - Component selector capture mode for component-level screenshots
+- App comparison target for Android/iOS app screenshots
+- Local Device Helper support for user-owned Android devices/emulators and macOS iOS simulators
+- System Android support for backend/daemon-managed Android emulator sessions
 - CSV download of found issues from report pages
 
 ### Database (PostgreSQL)
@@ -99,7 +103,6 @@ docker-compose logs -f
 # Specific service
 docker-compose logs -f backend
 docker-compose logs -f frontend
-docker-compose logs -f admin-panel
 docker-compose logs -f db
 ```
 
@@ -168,10 +171,6 @@ If ports 5173, 8000, or 5432 are already in use:
 1. Stop the conflicting service
 2. Or modify the port mappings in `docker-compose.yml`
 
-If port 4173 is already in use:
-1. Stop the conflicting service
-2. Or change `ADMIN_PANEL_PORT` in `.env`
-
 ### Playwright Browser Issues
 If Playwright fails to launch browsers:
 - The Dockerfile includes all necessary dependencies
@@ -195,10 +194,10 @@ If Playwright fails to launch browsers:
 4. Rebuild only if you modify `package.json` or `Dockerfile`
 
 #### Admin Panel Changes
-1. Edit files in `./admin-panel`
+1. Edit files in `./frontend/src/admin`
 2. Vite hot-reload will update automatically
 3. No rebuild needed for code changes
-4. Rebuild only if you modify `admin-panel/package.json` or `admin-panel/Dockerfile`
+4. Rebuild only if you modify `frontend/package.json` or `frontend/Dockerfile`
 
 ### Running Tests
 ```bash
@@ -245,9 +244,6 @@ Root `.env` is primarily for docker-compose orchestration variables.
 - `API_V1_PREFIX`: API route prefix
 - `CORS_ORIGINS`: Allowed CORS origins (JSON array)
 - `FRONTEND_URL`: Frontend application URL
-- `ADMIN_PANEL_PORT`: Admin panel port mapping (default 4173)
-- `ADMIN_PANEL_API_BASE_URL`: Backend API base URL for admin panel
-- `ADMIN_PANEL_AUTH_TOKEN_KEY`: localStorage token key for admin panel
 
 ### Optional Variables
 - `SMTP_HOST`: SMTP server for emails
@@ -259,6 +255,9 @@ Root `.env` is primarily for docker-compose orchestration variables.
 - `FIGMA_CLIENT_ID`: Figma OAuth client ID
 - `FIGMA_CLIENT_SECRET`: Figma OAuth client secret
 - `FIGMA_REDIRECT_URI`: OAuth callback URL
+- `GOOGLE_CLIENT_ID`: Google OAuth client ID
+- `GOOGLE_CLIENT_SECRET`: Google OAuth client secret
+- `GOOGLE_REDIRECT_URI`: Google OAuth frontend redirect URI
 - `AWS_ACCESS_KEY_ID`: AWS access key
 - `AWS_SECRET_ACCESS_KEY`: AWS secret key
 - `AWS_REGION`: AWS region
@@ -269,6 +268,9 @@ Root `.env` is primarily for docker-compose orchestration variables.
 - `ADMIN_FULL_NAME`: Default admin display name
 - `ADMIN_COMPARISON_LIMIT`: First-start seed for DB setting `admin_comparison_limit`
 - `FIGMA_REQUEST_COOLDOWN_SECONDS`: First-start seed for DB setting `figma_request_cooldown_seconds`
+- `MAX_ISSUE_PREVIEWS`: First-start seed for DB setting `max_issue_previews`
+- `VITE_LOCAL_DAEMON_PROXY_TARGET`: Optional Vite dev proxy target for `/local-daemon`
+- `PIXEL_PERFECT_ALLOWED_ORIGINS`: CORS allowlist for the standalone Local Device Helper
 
 ## Support
 

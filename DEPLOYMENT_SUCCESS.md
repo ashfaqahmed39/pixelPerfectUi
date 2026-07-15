@@ -49,7 +49,6 @@ NAME                     STATUS                    PORTS
 pixel-perfect-backend    Up (healthy)             0.0.0.0:8000->8000/tcp
 pixel-perfect-db         Up (healthy)             0.0.0.0:5432->5432/tcp
 pixel-perfect-frontend   Up                       0.0.0.0:5173->5173/tcp
-pixel-perfect-admin-panel Up                      0.0.0.0:4173->4173/tcp
 ```
 
 ### Backend Health Check
@@ -60,9 +59,9 @@ pixel-perfect-admin-panel Up                      0.0.0.0:4173->4173/tcp
 
 ### Services Accessible
 - **Frontend**: http://localhost:5173
-- **Admin Panel**: http://localhost:4173
+- **Admin Panel**: http://localhost:5173/admin
 - **Backend API**: http://localhost:8000
-- **API Docs**: http://localhost:8000/docs
+- **API Docs**: http://localhost:8000/api/docs
 - **PostgreSQL**: localhost:5432
 
 ## 📝 Files Created/Modified
@@ -73,7 +72,7 @@ pixel-perfect-admin-panel Up                      0.0.0.0:4173->4173/tcp
 3. **`DOCKER_BUILD_FIX.md`** - Detailed troubleshooting guide
 4. **`SETUP.md`** - Comprehensive setup instructions
 5. **`.env`** - Environment configuration (not committed to git)
-6. **`admin-panel/`** - Separate admin frontend application
+6. **`frontend/src/admin/`** - Integrated admin frontend routes and components
 
 ### Modified Files
 1. **`backend/Dockerfile`** - Fixed timeout issues with enhanced pip settings
@@ -89,7 +88,7 @@ pixel-perfect-admin-panel Up                      0.0.0.0:4173->4173/tcp
 
 ### Runtime Config Management
 - ✅ Backend stores editable runtime config in `system_configs`
-- ✅ Admin Panel -> Settings controls free signup comparisons and Figma request cooldown seconds
+- ✅ Admin Panel -> Settings controls free signup comparisons, admin bootstrap limit, Figma request cooldown seconds, and max issue previews
 
 ### Docker Volumes
 - `postgres-data`: Database persistence
@@ -131,7 +130,7 @@ docker-compose build --no-cache backend
 
 1. **Access the Application**
    - Open http://localhost:5173 in your browser
-   - API documentation at http://localhost:8000/docs
+   - API documentation at http://localhost:8000/api/docs
 
 2. **Development**
    - Backend changes auto-reload (uvicorn --reload)
@@ -172,6 +171,7 @@ docker-compose build --no-cache backend
 4. **Configuration Management**: Proper environment variable handling
 5. **Error Handling**: Clear error messages and troubleshooting guides
 6. **Comparison UX**: Upload modes, login script injection, selector screenshot mode, and CSV issue export documented
+7. **App Capture UX**: Local Device Helper and System Android app screenshot flows documented
 
 ## 🎉 Success Metrics
 
@@ -193,6 +193,6 @@ For issues or questions:
 
 ---
 
-**Deployment Date**: January 3, 2026
+**Deployment Date**: July 9, 2026
 **Status**: ✅ SUCCESSFUL
 **Commit**: a373c5f - "Fix Docker build timeout and add environment configuration"

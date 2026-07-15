@@ -9,9 +9,9 @@ docker-compose up -d     # Start services
 
 ## 🌐 Access URLs
 - **Frontend**: http://localhost:5173
-- **Admin Panel**: http://localhost:4173
+- **Admin Panel**: http://localhost:5173/admin
 - **Backend API**: http://localhost:8000
-- **API Docs**: http://localhost:8000/docs
+- **API Docs**: http://localhost:8000/api/docs
 - **Health Check**: http://localhost:8000/api/v1/health
 
 ## 📦 Service Management
@@ -28,7 +28,6 @@ docker-compose restart backend
 # View logs
 docker-compose logs -f
 docker-compose logs -f backend
-docker-compose logs -f admin-panel
 
 # Check status
 docker-compose ps
@@ -45,7 +44,6 @@ docker-compose ps
 # Rebuild after dependency changes
 docker-compose build backend
 docker-compose build frontend
-docker-compose build admin-panel
 ```
 
 ## ✨ Comparison Feature Flags (Built-in)
@@ -53,6 +51,9 @@ docker-compose build admin-panel
 - Upload website screenshot
 - Inject login script before capture
 - Selector-based component screenshot mode
+- App comparison target with app upload/capture flow
+- Local Device Helper for Android/iOS app screenshots
+- System Android backend/daemon app screenshot flow
 - Download CSV of found issues
 
 ## ⚙️ Admin System Config
@@ -60,6 +61,7 @@ docker-compose build admin-panel
 - Update free comparisons for newly registered users (DB-backed)
 - Update admin comparison limit bootstrap setting (DB-backed)
 - Update Figma request cooldown window in seconds (DB-backed)
+- Update max issue evidence previews generated per report (DB-backed)
 
 ## 🗄️ Database
 ```bash
@@ -108,7 +110,6 @@ docker-compose config
 # Find process using port
 lsof -i :8000
 lsof -i :5173
-lsof -i :4173
 lsof -i :5432
 
 # Kill process
@@ -132,13 +133,15 @@ Required in `.env`:
 - `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`
 - `DEBUG`, `API_V1_PREFIX`, `CORS_ORIGINS`
 - `FRONTEND_URL`
-- `ADMIN_PANEL_PORT`, `ADMIN_PANEL_API_BASE_URL`, `ADMIN_PANEL_AUTH_TOKEN_KEY`
 
 Optional:
 - SMTP settings (for emails)
 - Figma OAuth (for Figma integration)
+- Google OAuth (for Google sign-in)
 - AWS S3 (for production storage)
 - Figma cooldown seed default in backend env (`FIGMA_REQUEST_COOLDOWN_SECONDS`)
+- Max issue preview seed default in backend env (`MAX_ISSUE_PREVIEWS`)
+- Local Device Helper settings (`VITE_LOCAL_DAEMON_URL`, `VITE_LOCAL_DAEMON_PROXY_TARGET`, `PIXEL_PERFECT_ALLOWED_ORIGINS`)
 
 ## 📚 Documentation
 - `SETUP.md` - Complete setup guide
@@ -160,7 +163,7 @@ docker-compose ps
 ## 🔄 Updates
 ```bash
 # Pull latest changes
-git pull origin master
+git pull origin feat/app
 
 # Rebuild if needed
 docker-compose build
@@ -194,5 +197,5 @@ docker system df
 ```
 
 ---
-**Version**: 1.0.2
-**Last Updated**: January 3, 2026
+**Version**: 2.0.0
+**Last Updated**: July 9, 2026
