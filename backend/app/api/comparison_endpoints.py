@@ -20,7 +20,7 @@ from app.models.schemas import (
     JobListItem,
     DeleteResponse
 )
-from app.models.user import ComparisonFormDefaultsResponse, UserResponse
+from app.models.user import ComparisonFormDefaultsResponse, ReportViewDefaultsResponse, UserResponse
 from app.services.auth import get_current_user
 from app.services.user_service import user_db
 from app.services.figma_extractor import (
@@ -264,6 +264,12 @@ async def create_comparison(
 async def get_comparison_form_defaults() -> ComparisonFormDefaultsResponse:
     """Return public-safe defaults for the comparison form."""
     return ComparisonFormDefaultsResponse(**system_config_service.get_comparison_form_defaults())
+
+
+@router.get("/report-view-defaults", response_model=ReportViewDefaultsResponse)
+async def get_report_view_defaults() -> ReportViewDefaultsResponse:
+    """Return public-safe visual comparison tab order and defaults."""
+    return ReportViewDefaultsResponse(**system_config_service.get_report_view_defaults())
 
 
 @router.post("/compare/cooldown-status")

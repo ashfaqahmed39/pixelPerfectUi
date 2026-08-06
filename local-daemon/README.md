@@ -13,8 +13,8 @@ The daemon runs on the user's machine and lets the shared frontend connect to lo
 - iOS simulators on this computer, macOS only
 - Android APK install, launch, and screenshot capture
 - Android full-page scrolling screenshots using Appium UiAutomator2
-- iOS simulator `.app` bundle install, launch, and screenshot capture
-- iOS simulator full-page scrolling screenshots using Appium XCUITest
+- iOS simulator `.app` bundle install, launch, and normal screenshot capture for any simulator runtime available to the installed Xcode
+- iOS 18 or newer simulator full-page scrolling screenshots using Appium XCUITest
 
 Do not use this helper for Docker/backend-managed System Android devices.
 
@@ -139,6 +139,12 @@ curl -X POST http://127.0.0.1:8765/screenshot \
   -d '{"platform":"ios","device_id":"SIMULATOR-UDID","mode":"scroll"}' \
   --output ios-full-page-screenshot.png
 ```
+
+iOS simulator compatibility:
+
+- Normal viewport capture works with any iOS simulator runtime that is installed, available, and bootable by the active Xcode version.
+- Full-page scroll capture supports iOS 18 or newer simulators. iOS 18.4 and iOS 18.5 are verified with Xcode 26.2.
+- Physical iPhones and iPads are not supported.
 
 Full-page capture uses Appium to find the largest visible scrollable element, return it to the top, scroll to the bottom, capture each viewport, detect image overlap, and append only new content. Android uses UiAutomator2 and iOS simulators use XCUITest. System bars outside the scrollable element are retained once. Normal screenshots continue to use the existing single-viewport paths.
 
@@ -267,10 +273,11 @@ The task name is `PixelPerfectLocalDaemon` and it starts when the user logs in. 
 ## Requirements
 
 - Node.js `^20.19.0`, `^22.12.0`, or `>=24.0.0`, with npm `10+`
+- Node.js 23 is not supported by Appium 3.5.2. The installer rejects unsupported versions before creating the background service; Node.js 22 LTS is recommended.
 - Android: Android SDK platform tools (`adb`)
 - Android full-page capture: Android SDK root available through `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or a standard SDK location
 - iOS simulator: macOS with Xcode command line tools (`xcrun simctl`)
-- iOS full-page capture: a Booted simulator and Xcode capable of building WebDriverAgent
+- iOS full-page capture: iOS 18 or newer on a Booted simulator, with Xcode capable of building WebDriverAgent
 
 The daemon uses pinned production dependencies:
 
@@ -384,6 +391,8 @@ Limitations:
 
 ## iOS Simulator Full-Page Capture
 
+Normal iOS screenshots use `xcrun simctl` and support any simulator runtime available to the active Xcode installation. Full-page scroll capture requires iOS 18 or newer; iOS 18.4 and iOS 18.5 have been verified with Xcode 26.2.
+
 The target app must be open in the foreground on the selected Booted simulator. The helper attaches XCUITest without relaunching or terminating the app, selects the largest visible table, collection view, scroll view, or web view, and detects the top and bottom from consecutive screenshots because XCTest does not report scroll boundaries.
 
 The first iOS full-page capture may take longer while Xcode builds WebDriverAgent. Later captures reuse the build. The app must expose its scroll container through iOS accessibility; custom canvas rendering, secure content, animations, and continuously changing feeds can prevent reliable capture. Physical iPhones and iPads are not supported.
@@ -397,6 +406,10 @@ The first iOS full-page capture may take longer while Xcode builds WebDriverAgen
 - If Xcode cannot find the selected simulator destination, install an iOS Simulator runtime compatible with the active Xcode version from Xcode > Settings > Components.
 - If full-page capture cannot find scrollable content, confirm the app is open in the foreground and that its scroll container is exposed to Android accessibility.
 - If Appium cannot find the Android SDK, set `ANDROID_HOME` or `ANDROID_SDK_ROOT` to the SDK directory containing `platform-tools`, then reinstall the helper.
+- Some physical Android devices lock hidden-API settings at the vendor level. Full-page capture ignores that settings-write failure; if UiAutomator2 then fails later, confirm USB debugging is enabled, accept the device authorization prompt, and retry.
+- Full-page capture skips Appium's optional device initialization, so restricted devices do not need to install the `io.appium.settings` helper. The required UiAutomator2 server is still installed normally.
+- If Appium stops before becoming ready, the capture response and helper error log include Appium's startup output. Use that detail to correct the reported SDK, driver, Node.js, or Appium-home problem, then reinstall the helper if its pinned drivers are missing or damaged.
+- If installation reports an unsupported Node.js version, activate Node.js 22 LTS before rerunning the helper installer. The macOS LaunchAgent stores the exact Node.js executable active during installation.
 - Full-page capture logs are written to the normal helper logs. On macOS, inspect `~/Library/Logs/pixel-perfect-ui/local-daemon.err.log`.
 - If `adb devices` works in the terminal but the app says no Android devices are visible, check `curl http://127.0.0.1:8765/health` and confirm `tools.adb.command` is the same path as `which adb` or `where adb`.
 - If the helper captured no `adb` path or a stale path, uninstall and reinstall the helper for your OS, then hard refresh the frontend.

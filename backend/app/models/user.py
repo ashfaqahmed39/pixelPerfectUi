@@ -4,6 +4,10 @@ from pydantic import BaseModel, EmailStr, Field
 from typing import Optional, Literal, List
 from datetime import datetime
 
+ReportViewMode = Literal["split", "sideBySide", "overlay", "difference"]
+DifferenceHeightMode = Literal["expected", "full"]
+DEFAULT_REPORT_VIEW_ORDER = ["split", "sideBySide", "overlay", "difference"]
+
 
 class UserBase(BaseModel):
     """Base user schema."""
@@ -149,6 +153,13 @@ class AdminSystemConfigResponse(BaseModel):
     default_implementation_target: Literal["website", "app"] = "website"
     show_crop_screenshot_controls: bool = False
     show_crop_figma_status_bar_control: bool = False
+    default_select_all_crop_controls: bool = False
+    website_report_view_order: List[ReportViewMode] = Field(default_factory=lambda: list(DEFAULT_REPORT_VIEW_ORDER))
+    website_report_default_view: ReportViewMode = "split"
+    website_difference_height_mode: DifferenceHeightMode = "expected"
+    app_report_view_order: List[ReportViewMode] = Field(default_factory=lambda: list(DEFAULT_REPORT_VIEW_ORDER))
+    app_report_default_view: ReportViewMode = "split"
+    app_difference_height_mode: DifferenceHeightMode = "expected"
 
 
 class AdminSystemConfigUpdateRequest(BaseModel):
@@ -161,6 +172,13 @@ class AdminSystemConfigUpdateRequest(BaseModel):
     default_implementation_target: Literal["website", "app"] = "website"
     show_crop_screenshot_controls: bool = False
     show_crop_figma_status_bar_control: bool = False
+    default_select_all_crop_controls: bool = False
+    website_report_view_order: List[ReportViewMode] = Field(default_factory=lambda: list(DEFAULT_REPORT_VIEW_ORDER))
+    website_report_default_view: ReportViewMode = "split"
+    website_difference_height_mode: DifferenceHeightMode = "expected"
+    app_report_view_order: List[ReportViewMode] = Field(default_factory=lambda: list(DEFAULT_REPORT_VIEW_ORDER))
+    app_report_default_view: ReportViewMode = "split"
+    app_difference_height_mode: DifferenceHeightMode = "expected"
 
 
 class ComparisonFormDefaultsResponse(BaseModel):
@@ -169,3 +187,15 @@ class ComparisonFormDefaultsResponse(BaseModel):
     default_implementation_target: Literal["website", "app"] = "website"
     show_crop_screenshot_controls: bool = False
     show_crop_figma_status_bar_control: bool = False
+    default_select_all_crop_controls: bool = False
+
+
+class ReportViewTargetDefaults(BaseModel):
+    order: List[ReportViewMode] = Field(default_factory=lambda: list(DEFAULT_REPORT_VIEW_ORDER))
+    default_view: ReportViewMode = "split"
+    difference_height_mode: DifferenceHeightMode = "expected"
+
+
+class ReportViewDefaultsResponse(BaseModel):
+    website: ReportViewTargetDefaults = Field(default_factory=ReportViewTargetDefaults)
+    app: ReportViewTargetDefaults = Field(default_factory=ReportViewTargetDefaults)

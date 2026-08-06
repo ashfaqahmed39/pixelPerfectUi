@@ -37,6 +37,10 @@ export interface CachedFormData {
   componentSelector?: string
   loginScript?: string
   uploadedFigmaStatusBarHeight?: string
+  cropFigmaStatusBar?: boolean
+  figmaStatusBarHeight?: string
+  cropFigmaBottomBar?: boolean
+  figmaBottomBarHeight?: string
 }
 
 function MainApp() {
