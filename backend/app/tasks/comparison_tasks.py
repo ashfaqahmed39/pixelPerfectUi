@@ -116,6 +116,66 @@ def _crop_figma_status_bar_images(
     return metadata
 
 
+def _crop_figma_bottom_bar_images(
+    figma_data: Dict[str, Any],
+    options: Dict[str, Any],
+    implementation_target: Optional[str],
+) -> Dict[str, Any]:
+    """Crop the configured bottom bar from prepared Figma screenshots for app comparisons."""
+    if implementation_target != "app":
+        return {"cropped": False, "reason": "not_app"}
+
+    figma_normalization = options.get("figma_normalization") or {}
+    if not isinstance(figma_normalization, dict) or not figma_normalization.get("crop_bottom_bar"):
+        return {"cropped": False, "reason": "disabled"}
+
+    try:
+        requested_height = int(figma_normalization.get("bottom_bar_height") or 0)
+    except (TypeError, ValueError):
+        requested_height = 0
+    crop_height = max(0, min(200, requested_height))
+    if crop_height <= 0:
+        return {"cropped": False, "reason": "empty_height", "bottom_bar_height_px": crop_height}
+
+    image_exports = figma_data.get("image_exports") or {}
+    if not isinstance(image_exports, dict) or not image_exports:
+        return {"cropped": False, "reason": "missing_image_exports", "bottom_bar_height_px": crop_height}
+
+    cropped_exports: Dict[str, str] = {}
+    cropped_count = 0
+    for key, image_path in image_exports.items():
+        source_path = Path(str(image_path))
+        if not source_path.exists():
+            cropped_exports[key] = str(image_path)
+            continue
+
+        with Image.open(source_path) as raw_img:
+            img = raw_img.convert("RGB")
+            bottom_crop = min(crop_height, max(0, img.height - 1))
+            if bottom_crop <= 0:
+                cropped_exports[key] = str(source_path)
+                continue
+
+            target_path = source_path.with_name(f"{source_path.stem}_figma_bottom_bar_cropped.png")
+            cropped = img.crop((0, 0, img.width, img.height - bottom_crop))
+            cropped.save(target_path, "PNG")
+            cropped_exports[key] = str(target_path)
+            cropped_count += 1
+
+    figma_data["image_exports"] = cropped_exports
+    metadata = {
+        "cropped": cropped_count > 0,
+        "bottom_bar_height_px": crop_height,
+        "cropped_count": cropped_count,
+    }
+    figma_data["metadata"] = {
+        **(figma_data.get("metadata") or {}),
+        "figma_bottom_bar_crop": metadata,
+    }
+    logger.info("Figma bottom bar crop applied: %s", metadata)
+    return metadata
+
+
 def _get_visual_similarity_score(report: DiffReport) -> Optional[float]:
     try:
         visual_signal = (((report.decision_trace or {}).get("signals") or {}).get("visual_signal"))
@@ -932,6 +992,7 @@ async def process_comparison_job(
                 }
 
         figma_crop_metadata = _crop_figma_status_bar_images(figma_data, options, implementation_target)
+        figma_bottom_crop_metadata = _crop_figma_bottom_bar_images(figma_data, options, implementation_target)
 
         logger.info(
             "ParallelTiming stage=figma_website_parallel elapsed_ms=%d job_id=%s website_capture_ms=%d figma_image_export_ms=%d",
@@ -971,6 +1032,11 @@ async def process_comparison_job(
             report.decision_trace = {
                 **(report.decision_trace or {}),
                 "figma_status_bar_crop": figma_crop_metadata,
+            }
+        if figma_bottom_crop_metadata.get("cropped"):
+            report.decision_trace = {
+                **(report.decision_trace or {}),
+                "figma_bottom_bar_crop": figma_bottom_crop_metadata,
             }
         has_figma_image = bool(figma_data.get("image_exports"))
         has_website_image = bool(website_data.get("screenshot") or website_data.get("screenshot_path"))

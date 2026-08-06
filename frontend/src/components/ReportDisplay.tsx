@@ -6,6 +6,14 @@ import { toast } from 'react-toastify'
 import DiffViewer from './DiffViewer'
 import { useAuth } from '../context/AuthContext'
 import type { DiffReport } from '../types/report'
+import {
+  DEFAULT_REPORT_VIEW_DEFAULTS,
+  REPORT_VIEW_LABELS,
+  normalizeReportViewTargetDefaults,
+  type DifferenceHeightMode,
+  type ReportViewDefaults,
+  type ReportViewMode,
+} from '../types/reportView'
 
 interface ReportDisplayProps {
   jobId: string
@@ -144,7 +152,7 @@ export default function ReportDisplay({
   const [currentStep, setCurrentStep] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [viewMode, setViewMode] = useState<'sideBySide' | 'overlay' | 'difference' | 'split'>('split')
+  const [viewMode, setViewMode] = useState<ReportViewMode>('split')
   const [splitPosition, setSplitPosition] = useState(50)
   const splitContainerRef = useRef<HTMLDivElement>(null)
   const websiteImageRef = useRef<HTMLImageElement>(null)
@@ -167,11 +175,40 @@ export default function ReportDisplay({
   const [progressPollingStopped, setProgressPollingStopped] = useState(false)
   const differencesSectionRef = useRef<HTMLDivElement>(null)
   const downloadMenuRef = useRef<HTMLDivElement>(null)
+  const appliedReportViewDefaultRef = useRef('')
+  const [reportViewDefaults, setReportViewDefaults] = useState<ReportViewDefaults>(DEFAULT_REPORT_VIEW_DEFAULTS)
+  const [reportViewDefaultsLoaded, setReportViewDefaultsLoaded] = useState(false)
   const isComparingStepsRoute = location.pathname.startsWith('/comparing-steps/')
+  const implementationTarget = report?.implementation_target || report?.run_context?.implementation_target || retryFormData?.implementationTarget || 'website'
+  const activeReportViewDefaults = implementationTarget === 'app' ? reportViewDefaults.app : reportViewDefaults.website
+  const reportViewOrder = activeReportViewDefaults.order
 
   useEffect(() => {
     setProgressPollingStopped(false)
   }, [jobId, isComparingStepsRoute])
+
+  useEffect(() => {
+    let cancelled = false
+
+    axios.get<ReportViewDefaults>('/api/v1/report-view-defaults')
+      .then((response) => {
+        if (cancelled) return
+        setReportViewDefaults({
+          website: normalizeReportViewTargetDefaults(response.data?.website),
+          app: normalizeReportViewTargetDefaults(response.data?.app),
+        })
+      })
+      .catch(() => {
+        if (!cancelled) setReportViewDefaults(DEFAULT_REPORT_VIEW_DEFAULTS)
+      })
+      .finally(() => {
+        if (!cancelled) setReportViewDefaultsLoaded(true)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const isCancelledState = useCallback((status?: string, message?: string, error?: string): boolean => {
     const joined = `${status || ''} ${message || ''} ${error || ''}`.toLowerCase()
@@ -313,7 +350,7 @@ export default function ReportDisplay({
   }, [jobId, persistIgnoredDifferences])
 
   // Compute pixel difference between two images
-  const computeDifference = useCallback((figmaUrl: string, websiteUrl: string, threshold: number) => {
+  const computeDifference = useCallback((figmaUrl: string, websiteUrl: string, threshold: number, heightMode: DifferenceHeightMode) => {
     if (!canvasRef.current) return
     
     setDiffLoading(true)
@@ -333,9 +370,11 @@ export default function ReportDisplay({
       loaded++
       if (loaded < 2) return
       
-      // Choose the common comparison area for both screenshots
-      const targetWidth = Math.min(img1.width, img2.width)
-      const targetHeight = Math.min(img1.height, img2.height)
+      // Preserve the source dimensions and expose any non-overlapping area.
+      const targetWidth = Math.max(img1.width, img2.width)
+      const targetHeight = heightMode === 'expected'
+        ? img2.height
+        : Math.max(img1.height, img2.height)
 
       if (targetWidth <= 0 || targetHeight <= 0) {
         console.error('Invalid image dimensions for diff comparison', {
@@ -365,9 +404,8 @@ export default function ReportDisplay({
       
       if (!tempCtx1 || !tempCtx2) return
 
-      // Scale both screenshots to the same size before diff
-      tempCtx1.drawImage(img1, 0, 0, img1.width, img1.height, 0, 0, targetWidth, targetHeight)
-      tempCtx2.drawImage(img2, 0, 0, img2.width, img2.height, 0, 0, targetWidth, targetHeight)
+      tempCtx1.drawImage(img1, 0, 0)
+      tempCtx2.drawImage(img2, 0, 0)
 
       // Get image data
       const data1 = tempCtx1.getImageData(0, 0, targetWidth, targetHeight)
@@ -375,6 +413,23 @@ export default function ReportDisplay({
       const diffData = ctx.createImageData(targetWidth, targetHeight)
 
       for (let i = 0; i < data1.data.length; i += 4) {
+        const pixelIndex = i / 4
+        const x = pixelIndex % targetWidth
+        const y = Math.floor(pixelIndex / targetWidth)
+        const isInFigma = x < img1.width && y < img1.height
+        const isInWebsite = x < img2.width && y < img2.height
+
+        if (!isInFigma || !isInWebsite) {
+          const isFigmaOnly = isInFigma && !isInWebsite
+          const isWebsiteOnly = isInWebsite && !isInFigma
+
+          diffData.data[i] = isFigmaOnly ? 255 : 0
+          diffData.data[i + 1] = 0
+          diffData.data[i + 2] = isWebsiteOnly ? 255 : 0
+          diffData.data[i + 3] = isFigmaOnly || isWebsiteOnly ? 255 : 0
+          continue
+        }
+
         const r1 = data1.data[i]
         const g1 = data1.data[i + 1]
         const b1 = data1.data[i + 2]
@@ -431,9 +486,21 @@ export default function ReportDisplay({
   // Compute difference when view mode changes to 'difference' or threshold changes
   useEffect(() => {
     if (viewMode === 'difference' && report?.figma_screenshot_url && report?.website_screenshot_url) {
-      computeDifference(report.figma_screenshot_url, report.website_screenshot_url, diffThreshold)
+      computeDifference(
+        report.figma_screenshot_url,
+        report.website_screenshot_url,
+        diffThreshold,
+        activeReportViewDefaults.difference_height_mode,
+      )
     }
-  }, [viewMode, diffThreshold, report?.figma_screenshot_url, report?.website_screenshot_url, computeDifference])
+  }, [
+    viewMode,
+    diffThreshold,
+    report?.figma_screenshot_url,
+    report?.website_screenshot_url,
+    activeReportViewDefaults.difference_height_mode,
+    computeDifference,
+  ])
 
   useEffect(() => {
     const figmaSrc = report?.figma_screenshot_url
@@ -710,7 +777,15 @@ export default function ReportDisplay({
   }, [jobId, report?.visual_processing, report?.visual_status, report?.issue_preview_processing, report?.issue_preview_status])
 
   const stage0ReasonCode = report?.early_exit_reason?.code
-  const implementationTarget = report?.implementation_target || report?.run_context?.implementation_target || retryFormData?.implementationTarget || 'website'
+
+  useEffect(() => {
+    if (!reportViewDefaultsLoaded) return
+    const applicationKey = `${jobId}:${implementationTarget}`
+    if (appliedReportViewDefaultRef.current === applicationKey) return
+    appliedReportViewDefaultRef.current = applicationKey
+    setViewMode(activeReportViewDefaults.default_view)
+  }, [activeReportViewDefaults.default_view, implementationTarget, jobId, reportViewDefaultsLoaded])
+
   const targetLabel = implementationTarget === 'app' ? 'App' : 'Website'
   const targetLower = implementationTarget === 'app' ? 'app' : 'website'
   const stage0Signals = (report?.decision_trace as any)?.signals || {}
@@ -1633,61 +1708,25 @@ export default function ReportDisplay({
                 {report.figma_screenshot_url && report.website_screenshot_url && !figmaImageError && !websiteImageError && (
                   <div className="flex items-center gap-2">
                     <div className="flex bg-gray-100 rounded-lg p-1">
-                      <button
-                        onClick={() => {
-                          setVisualModeLoading(true)
-                          setViewMode('split')
-                        }}
-                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
-                          viewMode === 'split' 
-                            ? 'bg-white text-gray-900 shadow-sm' 
-                            : 'text-gray-600 hover:text-gray-900'
-                        }`}
-                      >
-                        <SplitSquareHorizontal className="w-3.5 h-3.5" />
-                        Split
-                      </button>
-                      <button
-                        onClick={() => {
-                          setVisualModeLoading(true)
-                          setViewMode('sideBySide')
-                        }}
-                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all ${
-                          viewMode === 'sideBySide' 
-                            ? 'bg-white text-gray-900 shadow-sm' 
-                            : 'text-gray-600 hover:text-gray-900'
-                        }`}
-                      >
-                        Side by Side
-                      </button>
-                      <button
-                        onClick={() => {
-                          setVisualModeLoading(true)
-                          setViewMode('overlay')
-                        }}
-                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
-                          viewMode === 'overlay' 
-                            ? 'bg-white text-gray-900 shadow-sm' 
-                            : 'text-gray-600 hover:text-gray-900'
-                        }`}
-                      >
-                        <Layers className="w-3.5 h-3.5" />
-                        Overlay
-                      </button>
-                      <button
-                        onClick={() => {
-                          setVisualModeLoading(false)
-                          setViewMode('difference')
-                        }}
-                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
-                          viewMode === 'difference' 
-                            ? 'bg-white text-gray-900 shadow-sm' 
-                            : 'text-gray-600 hover:text-gray-900'
-                        }`}
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        Difference
-                      </button>
+                      {reportViewOrder.map((mode) => (
+                        <button
+                          key={mode}
+                          onClick={() => {
+                            setVisualModeLoading(mode !== 'difference')
+                            setViewMode(mode)
+                          }}
+                          className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
+                            viewMode === mode
+                              ? 'bg-white text-gray-900 shadow-sm'
+                              : 'text-gray-600 hover:text-gray-900'
+                          }`}
+                        >
+                          {mode === 'split' && <SplitSquareHorizontal className="w-3.5 h-3.5" />}
+                          {mode === 'overlay' && <Layers className="w-3.5 h-3.5" />}
+                          {mode === 'difference' && <Sparkles className="w-3.5 h-3.5" />}
+                          {REPORT_VIEW_LABELS[mode]}
+                        </button>
+                      ))}
                     </div>
                   </div>
                 )}

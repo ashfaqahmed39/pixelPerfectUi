@@ -7,8 +7,8 @@ const MIN_OVERLAP_RATIO = 0.12
 const MAX_OVERLAP_RATIO = 0.96
 const MAX_MATCH_SCORE = 24
 const MAX_EQUIVALENCE_SCORE = 2.5
-const EXPECTED_OVERLAP_RATIO = 0.25
-const EXPECTED_OVERLAP_TOLERANCE = 0.2
+const EXPECTED_OVERLAP_RATIO = 0.5
+const EXPECTED_OVERLAP_TOLERANCE = 0.25
 
 const clampRect = (rect, width, height) => {
   const left = Math.max(0, Math.min(width - 1, Math.round(rect.x)))

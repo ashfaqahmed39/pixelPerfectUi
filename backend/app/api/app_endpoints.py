@@ -15,6 +15,7 @@ from typing import Dict, List, Optional
 
 import httpx
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from PIL import Image
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
@@ -59,6 +60,12 @@ class LocalLaunchRequest(BaseModel):
 class LocalCaptureRequest(BaseModel):
     platform: str = Field(..., pattern="^(android|ios)$")
     device_id: Optional[str] = None
+
+
+class AutoSystemBarsCropRequest(BaseModel):
+    relative_path: str
+    status_bar_height: Optional[int] = Field(None, ge=1, le=500)
+    bottom_bar_height: Optional[int] = Field(None, ge=1, le=500)
 
 
 class SystemSessionStartRequest(BaseModel):
@@ -545,6 +552,59 @@ async def capture_local_screenshot(payload: LocalCaptureRequest) -> dict:
         "upload_path": str(target_path),
         "relative_path": f"uploads/images/{image_id}.png",
         "message": "Screenshot captured",
+    }
+
+
+@router.post("/local/crop-system-bars")
+async def crop_local_android_system_bars(payload: AutoSystemBarsCropRequest) -> dict:
+    """Create a separate upload with selected detected Android system bars removed."""
+    if payload.status_bar_height is None and payload.bottom_bar_height is None:
+        raise HTTPException(status_code=400, detail="Select at least one detected system bar to crop")
+
+    images_dir = (Path(settings.UPLOAD_DIR) / "images").resolve()
+    source_path = Path(payload.relative_path)
+    if not source_path.is_absolute():
+        source_path = Path.cwd() / source_path
+    source_path = source_path.resolve()
+
+    try:
+        source_path.relative_to(images_dir)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Screenshot path must belong to the image upload directory") from exc
+    if not source_path.is_file():
+        raise HTTPException(status_code=404, detail="Captured screenshot was not found")
+
+    image_id = str(uuid.uuid4())
+    target_path = images_dir / f"{image_id}.png"
+    try:
+        with Image.open(source_path) as source_image:
+            status_crop = min(payload.status_bar_height or 0, max(0, source_image.height - 1))
+            if payload.status_bar_height is not None and status_crop <= 0:
+                raise HTTPException(status_code=400, detail="Screenshot is too short to crop")
+
+            cropped_image = source_image.crop((0, status_crop, source_image.width, source_image.height))
+            bottom_crop = min(payload.bottom_bar_height or 0, max(0, cropped_image.height - 1))
+            if payload.bottom_bar_height is not None and bottom_crop <= 0:
+                raise HTTPException(status_code=400, detail="Screenshot is too short to crop")
+            if bottom_crop > 0:
+                cropped_image = cropped_image.crop((0, 0, cropped_image.width, cropped_image.height - bottom_crop))
+            cropped_image.save(target_path, "PNG")
+    except HTTPException:
+        raise
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Captured screenshot is not a valid image") from exc
+
+    return {
+        "success": True,
+        "file_id": image_id,
+        "filename": "android-app-screenshot-system-bars-cropped.png",
+        "file_type": "image/png",
+        "file_size": target_path.stat().st_size,
+        "upload_path": str(target_path),
+        "relative_path": f"uploads/images/{image_id}.png",
+        "status_bar_height": status_crop,
+        "bottom_bar_height": bottom_crop,
+        "message": "Selected system bars cropped",
     }
 
 
