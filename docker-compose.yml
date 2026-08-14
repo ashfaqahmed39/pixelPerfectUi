@@ -31,7 +31,8 @@ services:
       - ./backend:/app
       - .:/workspace
       - backend-outputs:/app/outputs
-      - /etc/localtime:/etc/localtime:ro
+      - google-session-profiles:/app/google-sessions
+      - ${GOOGLE_SESSION_AGE_KEY_DIR_HOST:-./backend/.google-session}:/run/google-session-keys:ro
     environment:
       - TZ=${TZ:-Asia/Dhaka}
       - PROJECT_ROOT=/workspace
@@ -55,6 +56,11 @@ services:
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
       - GOOGLE_REDIRECT_URI=${GOOGLE_REDIRECT_URI:-http://localhost:8000/api/v1/auth/google/callback}
+      - GOOGLE_SESSION_STORAGE_DIR=/app/google-sessions
+      - GOOGLE_SESSION_AGE_RECIPIENT=${GOOGLE_SESSION_AGE_RECIPIENT:-}
+      - GOOGLE_SESSION_AGE_KEY_FILE=${GOOGLE_SESSION_AGE_KEY_FILE:-/run/google-session-keys/keys.txt}
+      - GOOGLE_SESSION_SETUP_HEADLESS=${GOOGLE_SESSION_SETUP_HEADLESS:-False}
+      - GOOGLE_SESSION_CAPTURE_HEADLESS=${GOOGLE_SESSION_CAPTURE_HEADLESS:-True}
       # Environment and S3 Configuration
       - ENVIRONMENT=${ENVIRONMENT:-development}
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:-}
@@ -62,7 +68,10 @@ services:
       - AWS_REGION=${AWS_REGION:-ap-southeast-1}
       - AWS_S3_BUCKET=${AWS_S3_BUCKET:-}
       - AWS_S3_CUSTOM_DOMAIN=${AWS_S3_CUSTOM_DOMAIN:-}
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    command: >-
+      sh -c 'Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+      export DISPLAY=:99;
+      exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload'
     depends_on:
       db:
         condition: service_healthy
@@ -96,6 +105,7 @@ services:
 volumes:
   postgres-data:
   backend-outputs:
+  google-session-profiles:
 
 networks:
   default:

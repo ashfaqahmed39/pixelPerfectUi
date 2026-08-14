@@ -4,11 +4,13 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
+import asyncio
 import logging
 
 from app.config import get_settings
-from app.api import admin_endpoints, app_endpoints, auth_endpoints, comparison_endpoints, history_endpoints, pdf_endpoints, oauth_endpoints, websocket
+from app.api import admin_endpoints, app_endpoints, auth_endpoints, comparison_endpoints, google_profile_endpoints, history_endpoints, login_locator_endpoints, pdf_endpoints, oauth_endpoints, websocket
 from app.db.base import init_db
+from app.services.google_setup_service import google_setup_service
 
 # Configure logging
 logging.basicConfig(
@@ -105,6 +107,8 @@ app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads"
 app.include_router(auth_endpoints.router, prefix=settings.API_V1_PREFIX)
 app.include_router(admin_endpoints.router, prefix=settings.API_V1_PREFIX)
 app.include_router(app_endpoints.router, prefix=settings.API_V1_PREFIX)
+app.include_router(login_locator_endpoints.router, prefix=settings.API_V1_PREFIX)
+app.include_router(google_profile_endpoints.router, prefix=settings.API_V1_PREFIX)
 app.include_router(comparison_endpoints.router, prefix=settings.API_V1_PREFIX, tags=["🎨 Comparison", "💚 System"])
 app.include_router(history_endpoints.router, prefix=settings.API_V1_PREFIX, tags=["📊 Reports & History"])
 app.include_router(pdf_endpoints.router, prefix=settings.API_V1_PREFIX, tags=["📄 PDF Export"])
@@ -117,6 +121,9 @@ async def startup_event():
     """Run on application startup."""
     logger.info(f"Starting {settings.APP_NAME} v{settings.APP_VERSION}")
     logger.info(f"Debug mode: {settings.DEBUG}")
+    app.state.google_setup_cleanup_task = asyncio.create_task(
+        google_setup_service.cleanup_loop()
+    )
     
     # Initialize database tables
     try:
@@ -141,6 +148,10 @@ async def startup_event():
 async def shutdown_event():
     """Run on application shutdown."""
     logger.info("Shutting down application...")
+    cleanup_task = getattr(app.state, "google_setup_cleanup_task", None)
+    if cleanup_task:
+        cleanup_task.cancel()
+    await google_setup_service.close_all()
 
 
 @app.get("/")

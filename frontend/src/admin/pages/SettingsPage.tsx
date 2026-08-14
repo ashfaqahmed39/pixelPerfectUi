@@ -18,6 +18,7 @@ const emptyConfig: AdminSystemConfig = {
   show_crop_screenshot_controls: false,
   show_crop_figma_status_bar_control: false,
   default_select_all_crop_controls: false,
+  show_continue_with_google: true,
   website_report_view_order: [...DEFAULT_REPORT_VIEW_ORDER],
   website_report_default_view: 'split',
   website_difference_height_mode: 'expected',
@@ -85,6 +86,7 @@ export default function SettingsPage() {
       config.show_crop_screenshot_controls !== initialConfig.show_crop_screenshot_controls ||
       config.show_crop_figma_status_bar_control !== initialConfig.show_crop_figma_status_bar_control ||
       config.default_select_all_crop_controls !== initialConfig.default_select_all_crop_controls ||
+      config.show_continue_with_google !== initialConfig.show_continue_with_google ||
       !ordersMatch(config.website_report_view_order, initialConfig.website_report_view_order) ||
       config.website_report_default_view !== initialConfig.website_report_default_view ||
       config.website_difference_height_mode !== initialConfig.website_difference_height_mode ||
@@ -146,6 +148,7 @@ export default function SettingsPage() {
         show_crop_screenshot_controls: config.show_crop_screenshot_controls,
         show_crop_figma_status_bar_control: config.show_crop_figma_status_bar_control,
         default_select_all_crop_controls: config.default_select_all_crop_controls,
+        show_continue_with_google: config.show_continue_with_google,
         website_report_view_order: config.website_report_view_order,
         website_report_default_view: config.website_report_default_view,
         website_difference_height_mode: config.website_difference_height_mode,
@@ -173,7 +176,7 @@ export default function SettingsPage() {
         <ErrorState title="Unable to load settings" message={error} onRetry={() => void loadConfig()} />
       ) : (
         <div className="max-w-4xl space-y-5">
-          <form onSubmit={handleSave} className="space-y-5">
+          <form onSubmit={handleSave} className="space-y-5 pb-24">
             <div className="card p-5">
               <div className="flex items-start gap-3 mb-4">
                 <div className="p-2 rounded-lg bg-primary-50 text-primary-600">
@@ -332,6 +335,17 @@ export default function SettingsPage() {
                 </label>
                 <p className="mt-1 text-xs text-slate-500">Available only when both crop-control visibility settings are enabled.</p>
 
+                <label className="mt-4 flex items-center gap-3 text-sm font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 rounded border-slate-300 text-primary-600 focus:ring-primary-500"
+                    checked={config.show_continue_with_google}
+                    onChange={(event) => setConfig((prev) => ({ ...prev, show_continue_with_google: event.target.checked }))}
+                  />
+                  Show &quot;Continue with Google&quot; login option
+                </label>
+                <p className="mt-1 text-xs text-slate-500">When disabled, private page login only offers Normal Login.</p>
+
                 <div className="mt-6 border-t border-slate-200 pt-5">
                   <h3 className="text-base font-semibold text-slate-900">Result View Tabs</h3>
                   <p className="mt-1 text-sm text-slate-600">Set tab order and the initially selected view separately for Website and App reports.</p>
@@ -414,7 +428,7 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            <div className="card p-4 flex items-center justify-between">
+            <div className="card fixed bottom-4 left-4 right-4 z-20 flex items-center justify-between gap-4 bg-white/95 p-4 shadow-xl shadow-slate-900/10 backdrop-blur md:left-72 md:right-auto md:w-[calc(100%-20rem)] md:max-w-4xl">
               <p className="text-sm text-slate-600">Save applies to backend system config immediately.</p>
               <button type="submit" className="btn-primary" disabled={saving || !hasChanges}>
                 {saving ? 'Saving...' : 'Save Config'}

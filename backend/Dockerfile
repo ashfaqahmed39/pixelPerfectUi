@@ -58,6 +58,21 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/* \
     && fc-cache -f -v
 
+# Install Stable Chrome only where Google's repository supports it. ARM64 uses
+# bundled Playwright Chromium through the separately configurable fallback.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends xvfb age \
+    && if [ "$(dpkg --print-architecture)" = "amd64" ]; then \
+         install -d -m 0755 /etc/apt/keyrings; \
+         curl -fsSL https://dl.google.com/linux/linux_signing_key.pub \
+           | gpg --dearmor -o /etc/apt/keyrings/google-chrome.gpg; \
+         echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
+           > /etc/apt/sources.list.d/google-chrome.list; \
+         apt-get update; \
+         apt-get install -y --no-install-recommends google-chrome-stable; \
+       fi \
+    && rm -rf /var/lib/apt/lists/*
+
 # Copy requirements
 COPY requirements.txt .
 
@@ -90,6 +105,11 @@ RUN set -eux; \
     if [ "$success" -ne 1 ]; then \
       echo "WARNING: Playwright Chromium download failed during image build. Continuing."; \
     fi
+
+# xvfb-run uses xauth to create its temporary display authorization file.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends xauth \
+    && rm -rf /var/lib/apt/lists/*
 
 # Copy application code
 COPY . .

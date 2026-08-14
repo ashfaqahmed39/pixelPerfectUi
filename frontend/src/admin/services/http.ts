@@ -15,6 +15,7 @@ export const setAuthFailureHandler = (handler: AuthFailureHandler | null) => {
 }
 
 export const getStoredToken = (): string | null => {
+  if (typeof window === 'undefined') return null
   return localStorage.getItem(AUTH_TOKEN_KEY)
 }
 

@@ -47,6 +47,10 @@ DEFAULT_SELECT_ALL_CROP_CONTROLS_KEY = "default_select_all_crop_controls"
 DEFAULT_SELECT_ALL_CROP_CONTROLS = (os.getenv("DEFAULT_SELECT_ALL_CROP_CONTROLS") or "false").strip().lower() in {"1", "true", "yes", "on"}
 DEFAULT_SELECT_ALL_CROP_CONTROLS_DESCRIPTION = "Whether all visible Figma and app crop controls are selected by default"
 
+SHOW_CONTINUE_WITH_GOOGLE_KEY = "show_continue_with_google"
+DEFAULT_SHOW_CONTINUE_WITH_GOOGLE = (os.getenv("SHOW_CONTINUE_WITH_GOOGLE") or "true").strip().lower() in {"1", "true", "yes", "on"}
+SHOW_CONTINUE_WITH_GOOGLE_DESCRIPTION = "Whether Continue with Google is available for private page login"
+
 REPORT_VIEW_MODES = ("split", "sideBySide", "overlay", "difference")
 DEFAULT_REPORT_VIEW_ORDER = ",".join(REPORT_VIEW_MODES)
 
@@ -102,6 +106,10 @@ SYSTEM_CONFIG_DEFAULTS: Dict[str, Dict[str, str]] = {
     DEFAULT_SELECT_ALL_CROP_CONTROLS_KEY: {
         "value": "true" if DEFAULT_SELECT_ALL_CROP_CONTROLS else "false",
         "description": DEFAULT_SELECT_ALL_CROP_CONTROLS_DESCRIPTION,
+    },
+    SHOW_CONTINUE_WITH_GOOGLE_KEY: {
+        "value": "true" if DEFAULT_SHOW_CONTINUE_WITH_GOOGLE else "false",
+        "description": SHOW_CONTINUE_WITH_GOOGLE_DESCRIPTION,
     },
     WEBSITE_REPORT_VIEW_ORDER_KEY: {
         "value": DEFAULT_REPORT_VIEW_ORDER,
@@ -317,6 +325,10 @@ class SystemConfigService:
                 repo.get_value(DEFAULT_SELECT_ALL_CROP_CONTROLS_KEY, "false") or "false",
                 False,
             ) and show_crop_screenshot_controls and show_crop_figma_status_bar_control
+            show_continue_with_google = self._parse_bool(
+                repo.get_value(SHOW_CONTINUE_WITH_GOOGLE_KEY, "true") or "true",
+                True,
+            )
             website_report_view_order = self._parse_report_view_order(
                 repo.get_value(WEBSITE_REPORT_VIEW_ORDER_KEY, DEFAULT_REPORT_VIEW_ORDER) or DEFAULT_REPORT_VIEW_ORDER
             )
@@ -346,6 +358,7 @@ class SystemConfigService:
                 "show_crop_screenshot_controls": show_crop_screenshot_controls,
                 "show_crop_figma_status_bar_control": show_crop_figma_status_bar_control,
                 "default_select_all_crop_controls": default_select_all_crop_controls,
+                "show_continue_with_google": show_continue_with_google,
                 "website_report_view_order": website_report_view_order,
                 "website_report_default_view": website_report_default_view,
                 "website_difference_height_mode": website_difference_height_mode,
@@ -364,6 +377,7 @@ class SystemConfigService:
             "show_crop_screenshot_controls": config["show_crop_screenshot_controls"],
             "show_crop_figma_status_bar_control": config["show_crop_figma_status_bar_control"],
             "default_select_all_crop_controls": config["default_select_all_crop_controls"],
+            "show_continue_with_google": config["show_continue_with_google"],
         }
 
     def get_report_view_defaults(self) -> Dict[str, Any]:
@@ -414,6 +428,7 @@ class SystemConfigService:
             and show_crop_screenshot_controls
             and show_crop_figma_status_bar_control
         )
+        show_continue_with_google = bool(payload.get("show_continue_with_google", True))
         website_report_view_order = self._validate_report_view_order(
             payload.get("website_report_view_order"),
             "website_report_view_order",
@@ -472,6 +487,11 @@ class SystemConfigService:
                 DEFAULT_SELECT_ALL_CROP_CONTROLS_KEY,
                 "true" if default_select_all_crop_controls else "false",
                 DEFAULT_SELECT_ALL_CROP_CONTROLS_DESCRIPTION,
+            )
+            repo.set_value(
+                SHOW_CONTINUE_WITH_GOOGLE_KEY,
+                "true" if show_continue_with_google else "false",
+                SHOW_CONTINUE_WITH_GOOGLE_DESCRIPTION,
             )
             repo.set_value(
                 WEBSITE_REPORT_VIEW_ORDER_KEY,

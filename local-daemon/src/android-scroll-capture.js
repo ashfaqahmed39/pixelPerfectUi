@@ -1,7 +1,7 @@
 import { ensureAppiumServer } from './appium-service.js'
 import { stitchAndroidFrames } from './image-stitcher.js'
 
-const MAX_FRAMES = 20
+const MAX_FRAMES = 30
 let captureQueue = Promise.resolve()
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -143,11 +143,12 @@ const runAndroidFullPageCapture = async ({ deviceId, run, adbArgs }) => {
       }
     }
 
-    if (!reachedBottom && frames.length >= MAX_FRAMES) {
-      throw new Error(`Android scroll capture exceeded the ${MAX_FRAMES}-frame limit`)
+    const image = await stitchAndroidFrames(frames, excludeSystemBars(scrollable.rect, foreground.windowDump))
+    return {
+      image,
+      truncated: !reachedBottom && frames.length >= MAX_FRAMES,
+      frameCount: frames.length,
     }
-
-    return stitchAndroidFrames(frames, excludeSystemBars(scrollable.rect, foreground.windowDump))
   } catch (error) {
     const message = String(error?.message || error)
     if (/Could not find a driver|automationName.*UiAutomator2|not installed/i.test(message)) {

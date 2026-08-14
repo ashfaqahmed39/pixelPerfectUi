@@ -1,6 +1,6 @@
 import sharp from 'sharp'
 
-const MAX_OUTPUT_HEIGHT = 30000
+const MAX_OUTPUT_HEIGHT = 60000
 const MATCH_WIDTH = 160
 const MIN_OVERLAP_RATIO = 0.12
 const MAX_OVERLAP_RATIO = 0.96

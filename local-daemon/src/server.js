@@ -32,7 +32,7 @@ const getCorsHeaders = (req) => {
   const origin = req.headers.origin
   const headers = {
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Access-Control-Expose-Headers': 'X-Pixel-Perfect-Status-Bar-Height, X-Pixel-Perfect-Bottom-Bar-Height',
+    'Access-Control-Expose-Headers': 'X-Pixel-Perfect-Status-Bar-Height, X-Pixel-Perfect-Bottom-Bar-Height, X-Pixel-Perfect-Capture-Truncated, X-Pixel-Perfect-Captured-Frames',
     'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
     'Access-Control-Allow-Private-Network': 'true',
     Vary: 'Origin',
@@ -597,9 +597,14 @@ const handleScreenshot = async (req, res) => {
 
   if (platform === 'android') {
     if (mode === 'scroll') {
-      const image = await captureAndroidFullPage({ deviceId, run, adbArgs })
-      res.writeHead(200, { 'Content-Type': 'image/png', ...res.corsHeaders })
-      return res.end(image)
+      const capture = await captureAndroidFullPage({ deviceId, run, adbArgs })
+      res.writeHead(200, {
+        'Content-Type': 'image/png',
+        'X-Pixel-Perfect-Capture-Truncated': String(capture.truncated),
+        'X-Pixel-Perfect-Captured-Frames': String(capture.frameCount),
+        ...res.corsHeaders,
+      })
+      return res.end(capture.image)
     }
     const [result, systemBarHeights] = await Promise.all([
       run('adb', adbArgs(deviceId, ['exec-out', 'screencap', '-p']), { encoding: 'buffer', maxBuffer: 30 * 1024 * 1024 }),

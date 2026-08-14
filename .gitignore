@@ -24,11 +24,13 @@ backend-outputs/
 # Cache
 backend/cache/
 backend/backend/cache/
+backend/.google-session/
 .ruff_cache/
 
 # Other
 opencode.json
 .serena/
+docs/medium
 
 # Dependencies
 node_modules/

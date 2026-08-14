@@ -1,11 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   Layers,
   Code,
   Shield,
   Target,
-  Star,
   Plus,
   Check,
   Sparkles,
@@ -18,20 +16,45 @@ import {
   Bot,
   Sun,
   Moon,
+  ArrowRight,
+  Figma,
+  Globe2,
+  Image,
+  Smartphone,
+  Upload,
   Settings,
   LogOut,
+  Mail,
+  X,
+  CreditCard,
+  Clock3,
+  Video,
   type LucideIcon,
 } from 'lucide-react'
-import { useAuth } from '../context/AuthContext'
-import ProfilePage from './ProfilePage'
+import { comparisonWorkflows, faqItems, workflowSteps } from '../content/portfolioContent'
 import './portfolio.css'
+
+const ProfilePage = lazy(() => import('./ProfilePage'))
+
+interface PortfolioUser {
+  email: string
+  full_name?: string
+  comparison_used: number
+  comparison_limit: number
+}
+
+interface PortfolioLandingPageProps {
+  user?: PortfolioUser | null
+  isAuthenticated?: boolean
+  onLogout?: () => void
+}
 
 type ViewMode = 'overlay' | 'split' | 'pixel-diff' | 'side-by-side'
 type BillingPeriod = 'monthly' | 'annually'
 type PortfolioTheme = 'light' | 'dark'
-type HeroPreviewMode = 'overlay' | 'split' | 'pixel-diff' | 'side-by-side'
-
 const PORTFOLIO_THEME_STORAGE_KEY = 'pixel_perfect_portfolio_theme'
+const PRODUCT_DEMO_VIDEO = '/assets/demo/pixel-perfect-ui-product-demo.mp4'
+const PRODUCT_DEMO_THUMBNAIL = '/assets/demo/pixel-perfect-ui-product-demo-thumbnail.webp'
 
 interface RoleCard {
   icon: LucideIcon
@@ -60,7 +83,7 @@ const roleCards: RoleCard[] = [
   },
   {
     icon: Code,
-    role: 'Frontend Developers',
+    role: 'Frontend / App Developers',
     pain: 'Debug CSS faster with heatmaps, mismatch regions, and a detailed report.',
     feature: 'Compare staging vs design after refactors or responsive changes.',
   },
@@ -122,8 +145,8 @@ const pricingPlans: PricingPlan[] = [
   },
   {
     name: 'Pro',
-    monthly: '$29',
-    annually: '$23',
+    monthly: '$9',
+    annually: '$7',
     subtitle: 'Freelancers and individual contributors',
     features: [
       'Unlimited comparisons',
@@ -131,7 +154,7 @@ const pricingPlans: PricingPlan[] = [
       'PDF + HTML reports',
       'Full comparison history',
       'Priority email support',
-      'Tolerance controls + mismatch clustering',
+      'Mismatch Evidences',
     ],
     cta: 'Start Pro',
     highlighted: true,
@@ -139,8 +162,8 @@ const pricingPlans: PricingPlan[] = [
   },
   {
     name: 'Team',
-    monthly: '$99',
-    annually: '$79',
+    monthly: '$29',
+    annually: '$23',
     subtitle: 'Design + dev teams and QA workflows',
     features: [
       'Everything in Pro',
@@ -150,29 +173,6 @@ const pricingPlans: PricingPlan[] = [
       'Dedicated support',
     ],
     cta: 'Get Team Access',
-  },
-]
-
-const faqItems = [
-  {
-    question: 'How accurate is the pixel comparison?',
-    answer:
-      'Pixel Perfect UI uses sub-pixel rendering comparison with configurable tolerance controls to reduce false positives from anti-aliasing and font rendering differences. The Accuracy score reflects matched pixels across the compared viewport.',
-  },
-  {
-    question: 'What image formats and sources are supported?',
-    answer:
-      'We support any publicly accessible website URL. Figma designs are fetched directly via Figma OAuth or Personal Access Token with automatic node and frame extraction from the URL.',
-  },
-  {
-    question: 'How does the Figma integration work?',
-    answer:
-      'Connect via Figma OAuth for one-click auth or use a Personal Access Token manually. Both methods fetch frame data securely without storing your credentials.',
-  },
-  {
-    question: 'What browsers and environments are supported?',
-    answer:
-      'The comparison tool works in modern browsers. Website captures are rendered in headless Chromium at your selected viewport for consistent results.',
   },
 ]
 
@@ -200,9 +200,9 @@ const painPoints = [
 const stats = [
   {
     icon: Gauge,
-    value: '10x',
-    label: 'Faster Detection',
-    description: 'vs manual screenshot review',
+    value: '6 Sources',
+    label: 'Flexible Inputs',
+    description: 'Figma, images, websites, and mobile apps',
   },
   {
     icon: Eye,
@@ -212,52 +212,55 @@ const stats = [
   },
   {
     icon: Bot,
-    value: '100%',
-    label: 'Automated',
-    description: 'No plugins, no manual screenshots',
+    value: '2 Targets',
+    label: 'Web + App',
+    description: 'Validate browser and mobile implementations',
   },
 ]
 
-function PortfolioLandingPage() {
-  const { user, isAuthenticated, logout } = useAuth()
-  const navigate = useNavigate()
+const projectLogos = [
+  { name: 'Vivasoft', href: 'https://vivasoftltd.com/', src: '/assets/project-logos/vivasoft.svg', className: 'vivasoft', width: 193, height: 26 },
+  { name: 'Xsolla', href: 'https://xsolla.com/', src: '/assets/project-logos/xsolla.svg', className: 'xsolla', width: 171, height: 46 },
+  { name: '80 Level', href: 'https://80.lv/', src: '/assets/project-logos/80-level.svg', className: 'level-80', width: 72, height: 20 },
+  { name: 'Last Man Stands', href: 'https://www.lastmanstands.com/', src: '/assets/project-logos/last-man-stands.webp', srcSet: '/assets/project-logos/last-man-stands.webp 1x, /assets/project-logos/last-man-stands@2x.webp 2x', className: 'last-man-stands', width: 64, height: 64 },
+]
+
+function PortfolioLandingPage({ user = null, isAuthenticated = false, onLogout }: PortfolioLandingPageProps) {
   const [isScrolled, setIsScrolled] = useState(false)
   const [viewMode, setViewMode] = useState<ViewMode>('split')
   const [sectionSplitPosition, setSectionSplitPosition] = useState(50)
   const [isSectionSplitDragging, setIsSectionSplitDragging] = useState(false)
-  const [heroPreviewMode, setHeroPreviewMode] = useState<HeroPreviewMode>('pixel-diff')
   const [billingPeriod, setBillingPeriod] = useState<BillingPeriod>('monthly')
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(null)
-  const [heroSplitPosition, setHeroSplitPosition] = useState(50)
-  const [isHeroSplitDragging, setIsHeroSplitDragging] = useState(false)
-  const heroSplitRef = useRef<HTMLDivElement | null>(null)
   const sectionSplitRef = useRef<HTMLDivElement | null>(null)
-  const [theme, setTheme] = useState<PortfolioTheme>(() => {
-    try {
-      const stored = localStorage.getItem(PORTFOLIO_THEME_STORAGE_KEY)
-      if (stored === 'dark' || stored === 'light') {
-        return stored
-      }
-    } catch {
-      // Ignore localStorage read failures.
-    }
-    return 'light'
-  })
+  const demoFrameRef = useRef<HTMLElement | null>(null)
+  const demoVideoRef = useRef<HTMLVideoElement | null>(null)
+  const [isDemoPlaying, setIsDemoPlaying] = useState(false)
+  const [demoVideoFailed, setDemoVideoFailed] = useState(false)
+  const [theme, setTheme] = useState<PortfolioTheme>('light')
+  const hasLoadedTheme = useRef(false)
   const [showProfile, setShowProfile] = useState(false)
+  const [selectedAccessPlan, setSelectedAccessPlan] = useState<PricingPlan | null>(null)
+  const accessDialogRef = useRef<HTMLDivElement | null>(null)
 
   const getInitials = () => {
     if (user?.full_name) {
-      return user.full_name
-        .split(' ')
-        .map((name) => name[0])
-        .join('')
-        .toUpperCase()
-        .slice(0, 2)
+      return user.full_name.split(' ').map((name) => name[0]).join('').toUpperCase().slice(0, 2)
     }
     return user?.email?.[0]?.toUpperCase() || 'U'
   }
 
   useEffect(() => {
+    if (!hasLoadedTheme.current) {
+      hasLoadedTheme.current = true
+      try {
+        const stored = localStorage.getItem(PORTFOLIO_THEME_STORAGE_KEY)
+        if (stored === 'dark' || stored === 'light') setTheme(stored)
+      } catch {
+        // Ignore localStorage read failures.
+      }
+      return
+    }
     try {
       localStorage.setItem(PORTFOLIO_THEME_STORAGE_KEY, theme)
     } catch {
@@ -266,15 +269,22 @@ function PortfolioLandingPage() {
   }, [theme])
 
   useEffect(() => {
-    const stopDragging = () => setIsHeroSplitDragging(false)
-    window.addEventListener('mouseup', stopDragging)
-    window.addEventListener('touchend', stopDragging)
+    if (!selectedAccessPlan) return
 
-    return () => {
-      window.removeEventListener('mouseup', stopDragging)
-      window.removeEventListener('touchend', stopDragging)
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    accessDialogRef.current?.focus()
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSelectedAccessPlan(null)
     }
-  }, [])
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      document.body.style.overflow = previousOverflow
+    }
+  }, [selectedAccessPlan])
 
   useEffect(() => {
     const stopDragging = () => setIsSectionSplitDragging(false)
@@ -286,16 +296,6 @@ function PortfolioLandingPage() {
       window.removeEventListener('touchend', stopDragging)
     }
   }, [])
-
-  const updateHeroSplitFromClientX = (clientX: number) => {
-    const container = heroSplitRef.current
-    if (!container) return
-
-    const rect = container.getBoundingClientRect()
-    const x = clientX - rect.left
-    const percentage = Math.max(10, Math.min(90, (x / rect.width) * 100))
-    setHeroSplitPosition(percentage)
-  }
 
   const updateSectionSplitFromClientX = (clientX: number) => {
     const container = sectionSplitRef.current
@@ -345,20 +345,25 @@ function PortfolioLandingPage() {
 
   const activeView = viewTabs.find((tab) => tab.id === viewMode)
 
-  const handleGetStartedClick = () => {
-    if (isAuthenticated) {
-      navigate('/compare')
+  const handlePlanCta = (plan: PricingPlan) => {
+    if (plan.name === 'Free') {
+      window.location.assign('/login')
       return
     }
-    navigate('/login')
+
+    setSelectedAccessPlan(plan)
   }
+
+  const accessEmailHref = selectedAccessPlan
+    ? `mailto:support.pixelperfectui@gmail.com?subject=${encodeURIComponent(`Pixel Perfect UI ${selectedAccessPlan.name} Access Inquiry`)}&body=${encodeURIComponent(`Hello Pixel Perfect UI Team,\n\nI am interested in getting access to the ${selectedAccessPlan.name} plan (${billingPeriod} billing).\n\nPlease share the available payment options and the steps required to activate my account.\n\nMy questions or requirements:\n[Please add any details here]\n\nThank you.`)}`
+    : ''
 
   const renderViewPreview = () => {
     if (viewMode === 'overlay') {
       return (
         <div className="view-preview view-preview-overlay">
-          <div className="panel figma-panel">Figma Layer</div>
-          <div className="panel website-panel">Website Layer</div>
+          <div className="panel figma-panel">Reference Design</div>
+          <div className="panel website-panel">Implementation</div>
           <div className="overlay-slider" />
         </div>
       )
@@ -379,7 +384,7 @@ function PortfolioLandingPage() {
             updateSectionSplitFromClientX(event.touches[0].clientX)
           }}
         >
-          <div className="split-pane">Figma</div>
+          <div className="split-pane">Reference</div>
           <div
             className="split-divider"
             onMouseDown={(event) => {
@@ -396,7 +401,7 @@ function PortfolioLandingPage() {
           >
             <span className="split-handle" aria-hidden="true" />
           </div>
-          <div className="split-pane">Website</div>
+          <div className="split-pane">Website or App</div>
         </div>
       )
     }
@@ -405,11 +410,11 @@ function PortfolioLandingPage() {
       return (
         <div className="view-preview view-preview-side">
           <div className="side-card">
-            <span>Figma Design</span>
+            <span>Reference Design</span>
             <div className="side-card-box" />
           </div>
           <div className="side-card">
-            <span>Live Website</span>
+            <span>Website or App</span>
             <div className="side-card-box" />
           </div>
         </div>
@@ -426,85 +431,15 @@ function PortfolioLandingPage() {
     )
   }
 
-  const renderHeroPreview = () => {
-    if (heroPreviewMode === 'overlay') {
-      return (
-        <div className="browser-demo browser-demo-overlay">
-          <div className="overlay-layer figma">Figma Layer</div>
-          <div className="overlay-layer website">Website Layer</div>
-          <div className="overlay-divider" />
-        </div>
-      )
-    }
-
-    if (heroPreviewMode === 'split') {
-      return (
-        <div
-          ref={heroSplitRef}
-          className="browser-demo browser-demo-split"
-          style={{ gridTemplateColumns: `${heroSplitPosition}% 2px ${100 - heroSplitPosition}%` }}
-          onMouseMove={(event) => {
-            if (!isHeroSplitDragging) return
-            updateHeroSplitFromClientX(event.clientX)
-          }}
-          onTouchMove={(event) => {
-            if (!isHeroSplitDragging || event.touches.length === 0) return
-            updateHeroSplitFromClientX(event.touches[0].clientX)
-          }}
-        >
-          <div className="split-pane">Figma</div>
-          <div
-            className="split-divider"
-            onMouseDown={(event) => {
-              event.preventDefault()
-              setIsHeroSplitDragging(true)
-            }}
-            onTouchStart={(event) => {
-              event.preventDefault()
-              setIsHeroSplitDragging(true)
-              if (event.touches.length > 0) {
-                updateHeroSplitFromClientX(event.touches[0].clientX)
-              }
-            }}
-          >
-            <span className="split-handle" aria-hidden="true" />
-          </div>
-          <div className="split-pane">Website</div>
-        </div>
-      )
-    }
-
-    if (heroPreviewMode === 'pixel-diff') {
-      return (
-        <div className="browser-demo browser-demo-heatmap">
-          <div className="heatmap-glow critical" />
-          <div className="heatmap-glow warning" />
-          <div className="heatmap-glow major" />
-          <p>Intensity heatmap of visual mismatches</p>
-        </div>
-      )
-    }
-
-    if (heroPreviewMode === 'side-by-side') {
-      return (
-        <div className="browser-split-view">
-          <div className="browser-panel">
-            <p>Figma Design</p>
-            <div className="panel-card figma" />
-          </div>
-          <div className="browser-panel">
-            <p>Live Website</p>
-            <div className="panel-card website">
-              <span className="heat one" />
-              <span className="heat two" />
-              <span className="heat three" />
-            </div>
-          </div>
-        </div>
-      )
-    }
-
-    return null
+  const playDemoVideo = () => {
+    const video = demoVideoRef.current
+    if (!video) return
+    setDemoVideoFailed(false)
+    setIsDemoPlaying(true)
+    void video.play().catch(() => {
+      setIsDemoPlaying(false)
+      setDemoVideoFailed(true)
+    })
   }
 
   return (
@@ -512,17 +447,16 @@ function PortfolioLandingPage() {
       <header className={`portfolio-nav ${isScrolled ? 'is-scrolled' : ''}`}>
         <div className="portfolio-container portfolio-nav-inner">
           <a href="#top" className="portfolio-logo-link" aria-label="Pixel Perfect UI home">
-            <img src="/assets/branding/pixelperfect-logo.png" alt="Pixel Perfect UI" className="portfolio-logo" />
+            <img src="/assets/branding/pixelperfect-logo.png" alt="Pixel Perfect UI" width="200" height="44" className="portfolio-logo" />
           </a>
 
           <nav className="portfolio-nav-links" aria-label="Primary">
             <a href="#features">Features</a>
             <a href="#pricing">Pricing</a>
-            <a href="#docs">Docs</a>
-            <a href="#changelog">Changelog</a>
-            {isAuthenticated && (
-              <Link to="/compare">Compare</Link>
-            )}
+            <a href="#how-it-works">How It Works</a>
+            <a href="/blog">Blog</a>
+            <a href="#faq">FAQ</a>
+            {isAuthenticated && <a href="/compare">Compare</a>}
           </nav>
 
           <div className="portfolio-nav-actions">
@@ -546,18 +480,14 @@ function PortfolioLandingPage() {
                   </span>
                   <Settings size={14} />
                 </button>
-                <button type="button" className="portfolio-icon-action" onClick={logout} title="Logout" aria-label="Logout">
+                <button type="button" className="portfolio-icon-action" onClick={onLogout} title="Logout" aria-label="Logout">
                   <LogOut size={16} />
                 </button>
               </>
             ) : (
               <>
-                <Link to="/login" className="portfolio-login-link">
-                  Log in
-                </Link>
-                <a href="#pricing" className="portfolio-btn portfolio-btn-primary">
-                  Start for Free
-                </a>
+                <a href="/login" className="portfolio-login-link">Log in</a>
+                <a href="#pricing" className="portfolio-btn portfolio-btn-primary">Start for Free</a>
               </>
             )}
           </div>
@@ -569,94 +499,119 @@ function PortfolioLandingPage() {
           <div className="portfolio-container">
             <div className="portfolio-eyebrow">
               <Sparkles size={16} />
-              <span>Figma &lt;-&gt; Website Visual QA - Now Automated</span>
+              <span>Visual QA for Web &amp; Apps</span>
             </div>
 
             <h1 className="portfolio-hero-title">
-              Your Website Should Match
+              Match Every UI to Design
               <br />
-              Your Figma. Now It Does.
+              Deliver Pixel Perfect.
             </h1>
 
             <p className="portfolio-hero-subtitle">
-              Catch visual mismatches before production - fast, accurate, repeatable.
+              Compare Figma or image designs with websites and mobile apps.
               <br />
-              Pixel-level diffs. Heatmaps. Severity tags. Downloadable reports.
+              Spot visual differences with heatmaps, scores, and reports.
             </p>
 
             <div className="portfolio-hero-actions">
-              {isAuthenticated ? (
-                <Link to="/compare" className="portfolio-btn portfolio-btn-primary">
-                  <span>Compare Now</span>
-                  <Zap size={16} />
-                </Link>
-              ) : (
-                <a href="#pricing" className="portfolio-btn portfolio-btn-primary">
-                  <span>Start for Free</span>
-                  <Zap size={16} />
-                </a>
-              )}
-              <a href="#features" className="portfolio-btn portfolio-btn-secondary">
+              <a href="/compare" className="portfolio-btn portfolio-btn-primary">
+                <span>Compare Now</span>
+                <Zap size={16} />
+              </a>
+              <a
+                href="#product-demo"
+                className="portfolio-btn portfolio-btn-secondary"
+                onClick={() => window.setTimeout(() => demoFrameRef.current?.focus(), 450)}
+              >
                 Watch Demo
               </a>
             </div>
 
-            <div className="portfolio-trust-row">
-              <div className="portfolio-stars" aria-label="Five stars">
-                {[...Array(5)].map((_, index) => (
-                  <Star key={index} size={14} fill="currentColor" />
-                ))}
-              </div>
-              <div className="portfolio-avatars" aria-hidden="true">
-                {['DL', 'MK', 'SA', 'TJ', 'RW'].map((initials) => (
-                  <span key={initials}>{initials}</span>
-                ))}
-              </div>
-              <p>Trusted by 2,400+ designers and developers</p>
-            </div>
-
-            <article className="portfolio-browser-mockup" aria-label="Pixel Perfect UI product preview">
+            <article
+              ref={demoFrameRef}
+              id="product-demo"
+              className="portfolio-browser-mockup portfolio-video-showcase"
+              aria-label="Pixel Perfect UI product demonstration"
+              tabIndex={-1}
+            >
               <div className="browser-top-bar">
                 <div className="browser-dots" aria-hidden="true">
                   <span />
                   <span />
                   <span />
                 </div>
-                <div className="browser-score">Accuracy Score: 73%</div>
-                <div className="browser-severity-row">
-                  <span className="severity critical">2 Critical</span>
-                  <span className="severity major">4 Major</span>
-                  <span className="severity warning">7 Warning</span>
+                <div className="video-browser-title">
+                  <Video size={14} aria-hidden="true" />
+                  <span>Pixel Perfect UI · Product walkthrough</span>
+                </div>
+                <div className="video-browser-status">
+                  <span aria-hidden="true" />
+                  Product demo
                 </div>
               </div>
 
-              {renderHeroPreview()}
+              <div className={`portfolio-video-stage ${isDemoPlaying ? 'is-playing' : ''}`}>
+                <video
+                  ref={demoVideoRef}
+                  src={PRODUCT_DEMO_VIDEO}
+                  poster={PRODUCT_DEMO_THUMBNAIL}
+                  preload="metadata"
+                  playsInline
+                  controls={isDemoPlaying}
+                  aria-label="Pixel Perfect UI product walkthrough video"
+                  onEnded={() => setIsDemoPlaying(false)}
+                  onError={() => {
+                    setIsDemoPlaying(false)
+                    setDemoVideoFailed(true)
+                  }}
+                />
 
-              <div className="browser-view-tabs" aria-label="View mode examples">
-                <button type="button" className={heroPreviewMode === 'split' ? 'active' : ''} onClick={() => setHeroPreviewMode('split')}>
-                  Split
-                </button>
-                <button type="button" className={heroPreviewMode === 'side-by-side' ? 'active' : ''} onClick={() => setHeroPreviewMode('side-by-side')}>
-                  Side-by-Side
-                </button>
-                <button type="button" className={heroPreviewMode === 'overlay' ? 'active' : ''} onClick={() => setHeroPreviewMode('overlay')}>
-                  Overlay
-                </button>
-                <button type="button" className={heroPreviewMode === 'pixel-diff' ? 'active' : ''} onClick={() => setHeroPreviewMode('pixel-diff')}>
-                  Pixel Diff
-                </button>
+                {!isDemoPlaying && !demoVideoFailed && (
+                  <button type="button" className="portfolio-video-poster" onClick={playDemoVideo} aria-label="Play Pixel Perfect UI product walkthrough">
+                    <span className="portfolio-visually-hidden">Play Pixel Perfect UI product walkthrough</span>
+                  </button>
+                )}
+
+                {demoVideoFailed && (
+                  <div className="portfolio-video-fallback" role="status">
+                    <Video size={28} aria-hidden="true" />
+                    <strong>The product walkthrough is being prepared.</strong>
+                    <p>Explore Pixel Perfect UI now, or return when the demo video is available.</p>
+                    <a href="/compare" className="portfolio-btn portfolio-btn-primary">Try Pixel Perfect UI</a>
+                  </div>
+                )}
               </div>
             </article>
           </div>
         </section>
 
-        <section className="portfolio-logo-strip" aria-label="Used by teams">
+        <section className="portfolio-logo-strip" aria-label="Tested across projects">
           <div className="portfolio-container">
-            <p>Used by teams at</p>
+            <p>Tested across projects for</p>
             <div className="portfolio-logo-list">
-              {['Company A', 'Company B', 'Company C', 'Company D', 'Company E', 'Company F'].map((company) => (
-                <span key={company}>{company}</span>
-              ))}
+              <div className="portfolio-logo-track">
+                {[0, 1, 2].map((groupIndex) => {
+                  const isDuplicate = groupIndex > 0
+                  return (
+                    <div key={groupIndex} className="portfolio-logo-group" aria-hidden={isDuplicate || undefined}>
+                      {projectLogos.map((company) => (
+                        <a
+                          key={`${groupIndex}-${company.name}`}
+                          href={company.href}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={isDuplicate ? undefined : `${company.name} website`}
+                          tabIndex={isDuplicate ? -1 : undefined}
+                          className={`project-logo project-logo-${company.className}`}
+                        >
+                          <img src={company.src} srcSet={company.srcSet} alt={isDuplicate ? '' : `${company.name} logo`} width={company.width} height={company.height} loading="lazy" decoding="async" />
+                        </a>
+                      ))}
+                    </div>
+                  )
+                })}
+              </div>
             </div>
           </div>
         </section>
@@ -668,7 +623,7 @@ function PortfolioLandingPage() {
               <h2>Design drift is invisible until it ships.</h2>
               <p>
                 Spacing moves. Colors shift. Typography drifts. By the time a mismatch reaches production,
-                trust between design and dev is already eroded.
+                trust between design, development, and QA is already eroded across web and mobile releases.
               </p>
             </div>
 
@@ -697,6 +652,36 @@ function PortfolioLandingPage() {
                     </div>
                     <h3>{item.label}</h3>
                     <p>{item.description}</p>
+                  </article>
+                )
+              })}
+            </div>
+          </div>
+        </section>
+
+        <section className="portfolio-section portfolio-capabilities" id="capabilities">
+          <div className="portfolio-container">
+            <div className="portfolio-section-heading center">
+              <span className="portfolio-kicker">What You Can Compare</span>
+              <h2>Figma or image. Website or app.</h2>
+              <p>Choose a design reference, then compare the matching implementation.</p>
+            </div>
+            <div className="portfolio-capability-grid">
+              {comparisonWorkflows.map((workflow) => {
+                const SourceIcon = workflow.source === 'Figma' ? Figma : workflow.source === 'Image' ? Image : Upload
+                const TargetIcon = workflow.target === 'Website' ? Globe2 : workflow.target === 'Mobile App' ? Smartphone : Upload
+                return (
+                  <article key={`${workflow.source}-${workflow.target}`} className={`capability-card capability-card-${workflow.accent}`}>
+                    <div className="capability-flow" aria-hidden="true">
+                      <span className="capability-icon"><SourceIcon size={20} aria-hidden="true" /></span>
+                      <ArrowRight size={18} className="capability-arrow" aria-hidden="true" />
+                      <span className="capability-icon"><TargetIcon size={20} aria-hidden="true" /></span>
+                    </div>
+                    <h3>{workflow.source} <span>to</span> {workflow.target}</h3>
+                    <p>{workflow.description}</p>
+                    <div className="capability-badges">
+                      {workflow.badges.map((badge) => <span key={badge}>{badge}</span>)}
+                    </div>
                   </article>
                 )
               })}
@@ -773,33 +758,12 @@ function PortfolioLandingPage() {
           <div className="portfolio-container">
             <div className="portfolio-section-heading center">
               <span className="portfolio-kicker">How It Works</span>
-              <h2>From Figma URL to full report in under a minute.</h2>
+              <h2>From design reference to actionable visual report.</h2>
             </div>
 
             <div className="step-line" aria-hidden="true" />
             <div className="portfolio-steps-grid">
-              {[
-                {
-                  title: 'Paste your Figma URL',
-                  description: 'Pixel Perfect UI auto-extracts the node or frame ID. Edit if needed.',
-                },
-                {
-                  title: 'Connect your Figma account',
-                  description: 'OAuth (recommended) or Personal Access Token - secure either way.',
-                },
-                {
-                  title: 'Paste your website URL',
-                  description: 'Use a live page, staging URL, or any public web address.',
-                },
-                {
-                  title: 'Run the comparison',
-                  description: 'Initialize, fetch Figma data, capture screenshot, and generate diff.',
-                },
-                {
-                  title: 'Review your results',
-                  description: 'See score, severity-tagged issues, and downloadable PDF/HTML reports.',
-                },
-              ].map((item, index) => (
+              {workflowSteps.map((item, index) => (
                 <article key={item.title} className="step-card">
                   <span>{index + 1}</span>
                   <h3>{item.title}</h3>
@@ -809,9 +773,9 @@ function PortfolioLandingPage() {
             </div>
 
             <div className="portfolio-centered-cta">
-              <Link to="/login" className="portfolio-btn portfolio-btn-primary">
+              <a href="/login" className="portfolio-btn portfolio-btn-primary">
                 Try It Now - It&apos;s Free
-              </Link>
+              </a>
             </div>
           </div>
         </section>
@@ -839,15 +803,15 @@ function PortfolioLandingPage() {
           </div>
         </section>
 
-        <section className="portfolio-section portfolio-reports" id="changelog">
+        <section className="portfolio-section portfolio-reports" id="reports">
           <div className="portfolio-container portfolio-two-column reverse-on-mobile">
             <article className="portfolio-panel history-panel">
-              <input type="text" aria-label="Search history" placeholder="Search by URL or project..." />
+              <input type="text" aria-label="Search history" placeholder="Search by website, app, or project..." />
               <div className="history-list">
                 {[
-                  { project: 'Homepage Redesign', url: 'mysite.com', date: 'Mar 28, 2026', score: 92 },
-                  { project: 'Product Page v2', url: 'mysite.com/product', date: 'Mar 25, 2026', score: 78 },
-                  { project: 'Checkout Flow', url: 'mysite.com/checkout', date: 'Mar 20, 2026', score: 64 },
+                  { project: 'Homepage Redesign', url: 'Website URL', date: 'Mar 28, 2026', score: 92 },
+                  { project: 'Mobile Checkout', url: 'Android App Capture', date: 'Mar 25, 2026', score: 78 },
+                  { project: 'Account Screen', url: 'iOS App Upload', date: 'Mar 20, 2026', score: 64 },
                 ].map((row) => (
                   <div key={row.project} className="history-item">
                     <div>
@@ -871,7 +835,7 @@ function PortfolioLandingPage() {
               <h2>Every comparison. Always on record.</h2>
               <p>
                 Download a PDF summary or a full interactive HTML report to share with your team,
-                attach to Jira, or include in QA sign-off. Every run is saved in Comparison History
+                attach to an issue, or include in QA sign-off. Website and app runs are saved in Comparison History
                 for fast search and restore.
               </p>
               <div className="portfolio-pill-row">
@@ -879,54 +843,6 @@ function PortfolioLandingPage() {
                   <span key={item}>{item}</span>
                 ))}
               </div>
-            </div>
-          </div>
-        </section>
-
-        <section className="portfolio-section portfolio-testimonials">
-          <div className="portfolio-container">
-            <div className="portfolio-stars" aria-hidden="true">
-              {[...Array(5)].map((_, index) => (
-                <Star key={index} size={18} fill="currentColor" />
-              ))}
-            </div>
-
-            <blockquote>
-              We used to spend 2 hours per sprint manually checking Figma vs staging. Now it&apos;s a
-              3-minute automated run. The heatmap alone has saved us from 10+ production bugs.
-            </blockquote>
-            <p className="portfolio-quote-author">- Jamie Owusu, Senior Frontend Engineer at Lattice</p>
-
-            <div className="portfolio-secondary-quotes">
-              {[
-                {
-                  quote: 'Saves hours every week. A game changer for our design system.',
-                  name: 'Alex Chen',
-                  role: 'Design Lead',
-                },
-                {
-                  quote: 'Finally, a way to make pixel-perfect actually pixel-perfect.',
-                  name: 'Sarah Kim',
-                  role: 'Product Designer',
-                },
-                {
-                  quote: 'The accuracy score makes QA and release reviews much faster.',
-                  name: 'Marcus Liu',
-                  role: 'QA Engineer',
-                },
-              ].map((item) => (
-                <article key={item.name} className="portfolio-panel mini-quote-card">
-                  <div className="quote-avatar" aria-hidden="true">
-                    {item.name
-                      .split(' ')
-                      .map((name) => name[0])
-                      .join('')}
-                  </div>
-                  <p>&quot;{item.quote}&quot;</p>
-                  <strong>{item.name}</strong>
-                  <span>{item.role}</span>
-                </article>
-              ))}
             </div>
           </div>
         </section>
@@ -979,7 +895,7 @@ function PortfolioLandingPage() {
                     ))}
                   </ul>
 
-                  <button type="button" className="plan-cta" onClick={handleGetStartedClick}>
+                  <button type="button" className="plan-cta" onClick={() => handlePlanCta(plan)}>
                     {plan.cta}
                   </button>
                 </article>
@@ -988,7 +904,7 @@ function PortfolioLandingPage() {
           </div>
         </section>
 
-        <section className="portfolio-section portfolio-faq">
+        <section className="portfolio-section portfolio-faq" id="faq">
           <div className="portfolio-container portfolio-faq-inner">
             <div className="portfolio-section-heading center">
               <span className="portfolio-kicker">FAQ</span>
@@ -1026,15 +942,7 @@ function PortfolioLandingPage() {
             </h2>
             <p>No credit card required - Free plan available - Cancel anytime</p>
             <div className="portfolio-final-actions">
-              {isAuthenticated ? (
-                <Link to="/compare" className="portfolio-btn portfolio-btn-inverted">
-                  Compare Now
-                </Link>
-              ) : (
-                <Link to="/login" className="portfolio-btn portfolio-btn-inverted">
-                  Get Started - It&apos;s Free
-                </Link>
-              )}
+              <a href="/compare" className="portfolio-btn portfolio-btn-inverted">Compare Now</a>
               <a href="#how-it-works">See how it works</a>
             </div>
           </div>
@@ -1045,50 +953,112 @@ function PortfolioLandingPage() {
         <div className="portfolio-container">
           <div className="portfolio-footer-grid">
             <div>
-              <img src="/assets/branding/pixelperfect-logo.png" alt="Pixel Perfect UI" className="portfolio-footer-logo" />
-              <p>Automated visual QA for Figma and websites.</p>
-              <div className="portfolio-social-links">
-                <a href="https://x.com" target="_blank" rel="noreferrer">
-                  X
-                </a>
-                <a href="https://github.com" target="_blank" rel="noreferrer">
-                  GitHub
-                </a>
-                <a href="https://linkedin.com" target="_blank" rel="noreferrer">
-                  LinkedIn
-                </a>
-              </div>
+              <img src="/assets/branding/pixelperfect-logo.png" alt="Pixel Perfect UI" width="200" height="44" loading="lazy" decoding="async" className="portfolio-footer-logo" />
+              <p>Visual comparison for Figma, images, websites and mobile apps.</p>
+              <a
+                className="portfolio-support-email"
+                href="mailto:support.pixelperfectui@gmail.com?subject=Pixel%20Perfect%20UI%20Support"
+              >
+                support.pixelperfectui@gmail.com
+              </a>
             </div>
 
             <div>
               <h3>Product</h3>
               <a href="#features">Features</a>
               <a href="#pricing">Pricing</a>
-              <a href="#changelog">Changelog</a>
-              <a href="#how-it-works">Roadmap</a>
+              <a href="#capabilities">Supported Inputs</a>
+              <a href="#reports">Reports</a>
             </div>
 
             <div>
               <h3>Resources</h3>
-              <a href="#docs">Docs</a>
-              <a href="#how-it-works">User Manual</a>
-              <a href="#changelog">Blog</a>
-              <a href="#contact">Status</a>
+              <a href="#docs">Issue Detection</a>
+              <a href="#how-it-works">How It Works</a>
+              <a href="#faq">FAQ</a>
+              <a href="#reports">History</a>
             </div>
 
             <div>
               <h3>Company</h3>
-              <a href="#contact">About</a>
-              <a href="#contact">Privacy Policy</a>
-              <a href="#contact">Terms</a>
-              <a href="#contact">Contact</a>
+              <a href="#top">About</a>
+              <a href="#pricing">Pricing</a>
+              <a href="/login">Log in</a>
+              <a href="mailto:support.pixelperfectui@gmail.com?subject=Pixel%20Perfect%20UI%20Support">Support</a>
             </div>
           </div>
 
-          <div className="portfolio-footer-bottom">&copy; 2025 Pixel Perfect UI. All rights reserved.</div>
+          <div className="portfolio-footer-bottom">&copy; 2026 Pixel Perfect UI. All rights reserved.</div>
         </div>
       </footer>
-      {showProfile && <ProfilePage onClose={() => setShowProfile(false)} />}
+      {selectedAccessPlan && (
+        <div
+          className="portfolio-access-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setSelectedAccessPlan(null)
+          }}
+        >
+          <div
+            ref={accessDialogRef}
+            className="portfolio-access-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="access-dialog-title"
+            aria-describedby="access-dialog-description"
+            tabIndex={-1}
+          >
+            <button
+              type="button"
+              className="portfolio-access-close"
+              onClick={() => setSelectedAccessPlan(null)}
+              aria-label="Close access inquiry"
+            >
+              <X size={18} />
+            </button>
+
+            <div className="portfolio-access-icon" aria-hidden="true">
+              <CreditCard size={22} />
+            </div>
+            <span className="portfolio-access-kicker">{selectedAccessPlan.name} plan access</span>
+            <h2 id="access-dialog-title">Upgrade access is currently handled personally.</h2>
+            <p id="access-dialog-description" className="portfolio-access-intro">
+              Online payments are not available yet. We are building a secure, streamlined checkout experience and will introduce it soon.
+            </p>
+
+            <div className="portfolio-access-note">
+              <Clock3 size={18} aria-hidden="true" />
+              <p>
+                To learn about available payment options, ask a question, or activate your {selectedAccessPlan.name} access, contact our team directly.
+              </p>
+            </div>
+
+            <a className="portfolio-access-email" href={accessEmailHref}>
+              <span className="portfolio-access-email-icon"><Mail size={18} aria-hidden="true" /></span>
+              <span>
+                <small>Email for payments and access</small>
+                <strong>support.pixelperfectui@gmail.com</strong>
+              </span>
+              <ArrowRight size={18} aria-hidden="true" />
+            </a>
+
+            <div className="portfolio-access-actions">
+              <a href={accessEmailHref} className="portfolio-btn portfolio-btn-primary">
+                <Mail size={16} aria-hidden="true" />
+                <span>Email us about {selectedAccessPlan.name}</span>
+              </a>
+              <button type="button" className="portfolio-access-secondary" onClick={() => setSelectedAccessPlan(null)}>
+                Not now
+              </button>
+            </div>
+            <p className="portfolio-access-footnote">Your email app will open with the plan details already included.</p>
+          </div>
+        </div>
+      )}
+      {showProfile && (
+        <Suspense fallback={null}>
+          <ProfilePage onClose={() => setShowProfile(false)} />
+        </Suspense>
+      )}
     </div>
   )
 }

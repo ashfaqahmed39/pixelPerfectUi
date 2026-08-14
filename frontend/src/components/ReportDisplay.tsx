@@ -6,6 +6,8 @@ import { toast } from 'react-toastify'
 import DiffViewer from './DiffViewer'
 import { useAuth } from '../context/AuthContext'
 import type { DiffReport } from '../types/report'
+import type { CachedFormData } from '../types/comparisonForm'
+import { saveCompletedPrivateLogin } from '../utils/privateLoginStorage'
 import {
   DEFAULT_REPORT_VIEW_DEFAULTS,
   REPORT_VIEW_LABELS,
@@ -19,20 +21,7 @@ interface ReportDisplayProps {
   jobId: string
   onBack: () => void
   fromHistory?: boolean  // If true, skip progress polling and fetch report directly
-  retryFormData?: {
-    figmaUrl: string
-    figmaToken: string
-    figmaNodeId?: string
-    websiteUrl: string
-    implementationTarget?: 'website' | 'app'
-    implementationSource?: 'website_url' | 'website_upload' | 'app_capture' | 'app_upload'
-    viewportWidth: string
-    viewportHeight: string
-    comparisonMode: string
-    screenshotMode?: 'fullpage' | 'component'
-    componentSelector?: string
-    loginScript?: string
-  } | null
+  retryFormData?: CachedFormData | null
 }
 
 const COMPONENT_SELECTOR_SUGGESTION_KEY = 'pixel_perfect_component_selector_suggestion'
@@ -144,7 +133,7 @@ export default function ReportDisplay({
 }: ReportDisplayProps) {
   const navigate = useNavigate()
   const location = useLocation()
-  const { refreshUser } = useAuth()
+  const { user, refreshUser } = useAuth()
   const [report, setReport] = useState<DiffReport | null>(null)
   const [progress, setProgress] = useState(0)
   const [displayProgress, setDisplayProgress] = useState(0)  // Smoothed progress for display
@@ -350,7 +339,13 @@ export default function ReportDisplay({
   }, [jobId, persistIgnoredDifferences])
 
   // Compute pixel difference between two images
-  const computeDifference = useCallback((figmaUrl: string, websiteUrl: string, threshold: number, heightMode: DifferenceHeightMode) => {
+  const computeDifference = useCallback((
+    figmaUrl: string,
+    websiteUrl: string,
+    threshold: number,
+    heightMode: DifferenceHeightMode,
+    target: 'website' | 'app',
+  ) => {
     if (!canvasRef.current) return
     
     setDiffLoading(true)
@@ -370,11 +365,17 @@ export default function ReportDisplay({
       loaded++
       if (loaded < 2) return
       
-      // Preserve the source dimensions and expose any non-overlapping area.
-      const targetWidth = Math.max(img1.width, img2.width)
+      const normalizeWebsiteWidth = target === 'website'
+      const comparedWebsiteWidth = normalizeWebsiteWidth ? img1.width : img2.width
+      const comparedWebsiteHeight = normalizeWebsiteWidth
+        ? Math.max(1, Math.round(img2.height * (img1.width / img2.width)))
+        : img2.height
+      const targetWidth = normalizeWebsiteWidth
+        ? img1.width
+        : Math.max(img1.width, img2.width)
       const targetHeight = heightMode === 'expected'
-        ? img2.height
-        : Math.max(img1.height, img2.height)
+        ? comparedWebsiteHeight
+        : Math.max(img1.height, comparedWebsiteHeight)
 
       if (targetWidth <= 0 || targetHeight <= 0) {
         console.error('Invalid image dimensions for diff comparison', {
@@ -405,7 +406,13 @@ export default function ReportDisplay({
       if (!tempCtx1 || !tempCtx2) return
 
       tempCtx1.drawImage(img1, 0, 0)
-      tempCtx2.drawImage(img2, 0, 0)
+      if (normalizeWebsiteWidth) {
+        tempCtx2.imageSmoothingEnabled = true
+        tempCtx2.imageSmoothingQuality = 'high'
+        tempCtx2.drawImage(img2, 0, 0, comparedWebsiteWidth, comparedWebsiteHeight)
+      } else {
+        tempCtx2.drawImage(img2, 0, 0)
+      }
 
       // Get image data
       const data1 = tempCtx1.getImageData(0, 0, targetWidth, targetHeight)
@@ -417,7 +424,7 @@ export default function ReportDisplay({
         const x = pixelIndex % targetWidth
         const y = Math.floor(pixelIndex / targetWidth)
         const isInFigma = x < img1.width && y < img1.height
-        const isInWebsite = x < img2.width && y < img2.height
+        const isInWebsite = x < comparedWebsiteWidth && y < comparedWebsiteHeight
 
         if (!isInFigma || !isInWebsite) {
           const isFigmaOnly = isInFigma && !isInWebsite
@@ -491,6 +498,7 @@ export default function ReportDisplay({
         report.website_screenshot_url,
         diffThreshold,
         activeReportViewDefaults.difference_height_mode,
+        implementationTarget,
       )
     }
   }, [
@@ -499,6 +507,7 @@ export default function ReportDisplay({
     report?.figma_screenshot_url,
     report?.website_screenshot_url,
     activeReportViewDefaults.difference_height_mode,
+    implementationTarget,
     computeDifference,
   ])
 
@@ -595,6 +604,9 @@ export default function ReportDisplay({
         } else if (!isHistorical && !toastShown) {
           if (retryFormData?.websiteUrl) {
             persistWebsiteUrlHistory(retryFormData.websiteUrl)
+          }
+          if (user?.id && retryFormData) {
+            saveCompletedPrivateLogin(user.id, retryFormData)
           }
           // Only show toast for new comparisons, not historical ones, and only once
           setToastShown(true)
@@ -726,7 +738,7 @@ export default function ReportDisplay({
     return () => {
       clearInterval(progressInterval)
     }
-  }, [jobId, isComparingStepsRoute, isCancelling, navigate, refreshUser, isCancelledState, routeToNotFound, retryFormData, progressPollingStopped])
+  }, [jobId, isComparingStepsRoute, isCancelling, navigate, refreshUser, isCancelledState, routeToNotFound, retryFormData, progressPollingStopped, user?.id])
 
   useEffect(() => {
     const visualPending = Boolean(report?.visual_processing) && report?.visual_status === 'processing'
@@ -1002,6 +1014,34 @@ export default function ReportDisplay({
       const safeWidth = Number.isFinite(viewportWidth) ? viewportWidth : 1440
       const safeHeight = Number.isFinite(viewportHeight) ? viewportHeight : 1024
       const normalizedLoginScript = (retryFormData.loginScript || '').trim()
+      let googleProfileId: string | null = null
+
+      if (retryFormData.privateLoginEnabled && retryFormData.privateLoginType === 'google') {
+        if (!retryFormData.googleProfileId) {
+          toast.error('The saved Google session is unavailable. Continue from the form to set it up again.')
+          onBack()
+          return
+        }
+        const prepareResponse = await axios.post(`/api/v1/google-profiles/${retryFormData.googleProfileId}/prepare`, {
+          target_url: retryFormData.websiteUrl,
+          ...(retryFormData.googleEmail && retryFormData.googlePassword
+            ? {
+              credentials: {
+                email: retryFormData.googleEmail,
+                password: retryFormData.googlePassword,
+              },
+            }
+            : {}),
+        })
+        if (prepareResponse.data.action_required || !prepareResponse.data.ready) {
+          const payload: SelectorSuggestionPayload = { selector: normalizedSelector, autoRetry: false }
+          localStorage.setItem(COMPONENT_SELECTOR_SUGGESTION_KEY, JSON.stringify(payload))
+          toast.info(prepareResponse.data.message || 'The Google session needs setup before retrying. Returning to the form safely.')
+          onBack()
+          return
+        }
+        googleProfileId = retryFormData.googleProfileId
+      }
 
       const response = await axios.post('/api/v1/compare', {
         figma_input: {
@@ -1030,7 +1070,8 @@ export default function ReportDisplay({
           include_screenshots: true,
           generate_html_report: true,
           force_refresh: false,
-          login_script: normalizedLoginScript || null,
+          login_script: googleProfileId ? null : (normalizedLoginScript || null),
+          google_profile_id: googleProfileId,
           screenshot_mode: 'component',
           component_selector: normalizedSelector,
         },

@@ -19,6 +19,16 @@ from app.services.report_generator import ReportGenerator
 from app.services.job_storage import job_storage
 from app.services.comparison_service import history_db
 from app.services.user_service import user_db
+from app.db.base import SessionLocal
+from app.services.google_profile_service import (
+    GoogleComparisonActionRequired,
+    GoogleProfileAccessError,
+    analyze_with_google_profile,
+    get_owned_profile,
+)
+from app.services.google_browser_runtime import safe_url
+from app.services.google_profile_storage import GoogleProfileStorage
+from app.services.google_url_security import validate_public_target_url
 from app.config import get_settings
 from app.utils.url_validator import validate_url
 from app.utils.retry_handler import retry_async, NetworkError, get_user_friendly_error
@@ -730,6 +740,33 @@ async def process_comparison_job(
         implementation_source = implementation_source if implementation_source in {"website_url", "website_upload", "app_capture", "app_upload"} else "website_url"
         options["implementation_target"] = implementation_target
         options["implementation_source"] = implementation_source
+        google_profile_id = str(options.get("google_profile_id") or "").strip()
+        if google_profile_id:
+            if options.get("login_script"):
+                raise ValueError("google_profile_id and login_script are mutually exclusive")
+            if not user_id:
+                raise GoogleComparisonActionRequired(
+                    "Authentication is required for Google profile capture."
+                )
+            if implementation_target != "website" or website_input.get("type") != "url":
+                raise ValueError("Google profiles require a website URL target")
+            validation_db = SessionLocal()
+            try:
+                await validate_public_target_url(website_input.get("value", ""))
+                profile = get_owned_profile(
+                    validation_db, google_profile_id, user_id, website_input.get("value", "")
+                )
+                ready = profile.status == "ready" and bool(profile.encrypted_profile_path)
+                archive_exists = GoogleProfileStorage().archive_path(profile.id).is_file()
+                validation_db.rollback()
+                if not ready or not archive_exists:
+                    raise GoogleComparisonActionRequired(
+                        "The saved Google session is not ready. Reconnect it before capture."
+                    )
+            except (GoogleProfileAccessError, ValueError) as exc:
+                raise GoogleComparisonActionRequired(str(exc)) from exc
+            finally:
+                validation_db.close()
         
         job_storage.set_progress(job_id, ProgressUpdate(
             job_id=job_id,
@@ -744,7 +781,7 @@ async def process_comparison_job(
             is_valid, validation_error = validate_url(website_input["value"], check_dns=True)
             if not is_valid:
                 raise ValueError(f"Invalid website URL: {validation_error}")
-            logger.info(f"Website URL validation passed: {website_input['value']}")
+            logger.info("Website URL validation passed: %s", safe_url(website_input["value"]))
         elif website_input["type"] == "file":
             source_path = Path(website_input["value"])
             if not source_path.is_absolute():
@@ -908,20 +945,43 @@ async def process_comparison_job(
                 async def _capture_website() -> Dict:
                     nonlocal website_capture_elapsed_ms
                     website_capture_start = time.perf_counter()
-                    result = await retry_async(
-                        analyze_website_async,
-                        url=website_input["value"],
-                        output_dir=output_dir / "website",
-                        viewport=viewport,
-                        timeout=settings.PLAYWRIGHT_TIMEOUT,
-                        login_script=options.get("login_script"),
-                        screenshot_mode=options.get("screenshot_mode", "fullpage"),
-                        component_selector=options.get("component_selector"),
-                        selector_resolution_callback=_selector_resolution_callback,
-                        max_retries=3,
-                        initial_delay=2.0,
-                        backoff_factor=2.0
-                    )
+                    if google_profile_id:
+                        profile_db = SessionLocal()
+                        try:
+                            profile = get_owned_profile(
+                                profile_db,
+                                google_profile_id,
+                                user_id,
+                                website_input["value"],
+                            )
+                            result = await analyze_with_google_profile(
+                                db=profile_db,
+                                profile=profile,
+                                target_url=website_input["value"],
+                                output_dir=output_dir / "website",
+                                viewport=viewport,
+                                timeout=settings.PLAYWRIGHT_TIMEOUT,
+                                screenshot_mode=options.get("screenshot_mode", "fullpage"),
+                                component_selector=options.get("component_selector"),
+                                selector_resolution_callback=_selector_resolution_callback,
+                            )
+                        finally:
+                            profile_db.close()
+                    else:
+                        result = await retry_async(
+                            analyze_website_async,
+                            url=website_input["value"],
+                            output_dir=output_dir / "website",
+                            viewport=viewport,
+                            timeout=settings.PLAYWRIGHT_TIMEOUT,
+                            login_script=options.get("login_script"),
+                            screenshot_mode=options.get("screenshot_mode", "fullpage"),
+                            component_selector=options.get("component_selector"),
+                            selector_resolution_callback=_selector_resolution_callback,
+                            max_retries=3,
+                            initial_delay=2.0,
+                            backoff_factor=2.0
+                        )
                     website_capture_elapsed_ms = int((time.perf_counter() - website_capture_start) * 1000)
                     return result
 
@@ -1157,7 +1217,9 @@ async def process_comparison_job(
                 logger.warning("Failed to refund comparison credit for job %s and user %s", job_id, user_id)
         
         # Get user-friendly error message
-        error_message = str(e)
+        error_message = (
+            f"{e.code}: {e}" if isinstance(e, GoogleComparisonActionRequired) else str(e)
+        )
         if "err_name_not_resolved" in error_message.lower() or "name or service not known" in error_message.lower():
             error_message = "Cannot resolve the website domain. Please verify the URL is correct and the website exists."
         elif "connection refused" in error_message.lower():
@@ -1190,7 +1252,7 @@ async def process_comparison_job(
             status="failed",
             implementation_target=implementation_target,
             implementation_source=implementation_source,
-            error=str(e)
+            error=error_message
         )
         job_storage.set_result(job_id, error_report)
 

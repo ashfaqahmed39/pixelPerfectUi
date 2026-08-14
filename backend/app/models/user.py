@@ -154,6 +154,7 @@ class AdminSystemConfigResponse(BaseModel):
     show_crop_screenshot_controls: bool = False
     show_crop_figma_status_bar_control: bool = False
     default_select_all_crop_controls: bool = False
+    show_continue_with_google: bool = True
     website_report_view_order: List[ReportViewMode] = Field(default_factory=lambda: list(DEFAULT_REPORT_VIEW_ORDER))
     website_report_default_view: ReportViewMode = "split"
     website_difference_height_mode: DifferenceHeightMode = "expected"
@@ -173,6 +174,7 @@ class AdminSystemConfigUpdateRequest(BaseModel):
     show_crop_screenshot_controls: bool = False
     show_crop_figma_status_bar_control: bool = False
     default_select_all_crop_controls: bool = False
+    show_continue_with_google: bool = True
     website_report_view_order: List[ReportViewMode] = Field(default_factory=lambda: list(DEFAULT_REPORT_VIEW_ORDER))
     website_report_default_view: ReportViewMode = "split"
     website_difference_height_mode: DifferenceHeightMode = "expected"
@@ -188,6 +190,7 @@ class ComparisonFormDefaultsResponse(BaseModel):
     show_crop_screenshot_controls: bool = False
     show_crop_figma_status_bar_control: bool = False
     default_select_all_crop_controls: bool = False
+    show_continue_with_google: bool = True
 
 
 class ReportViewTargetDefaults(BaseModel):
