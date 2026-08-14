@@ -1,6 +1,6 @@
 """Website analysis service using Playwright."""
 
-from playwright.async_api import async_playwright, Browser, Page
+from playwright.async_api import async_playwright, Browser, BrowserContext, Page
 from typing import Dict, List, Optional, Any, Callable, Awaitable
 from pathlib import Path
 from urllib.parse import urlparse, urlunparse
@@ -13,6 +13,11 @@ from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(os.environ.get("PROJECT_ROOT", Path.cwd())).resolve()
+
+
+def _safe_log_url(value: str) -> str:
+    parsed = urlparse(value)
+    return urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", "", ""))
 
 
 def convert_localhost_url(url: str) -> tuple[str, dict]:
@@ -53,7 +58,10 @@ def convert_localhost_url(url: str) -> tuple[str, dict]:
             parsed.query,
             parsed.fragment
         ))
-        logger.info(f"Converted localhost URL for Docker: {url} -> {converted_url} (Host header: {original_host})")
+        logger.info(
+            "Converted localhost URL for Docker: %s -> %s (Host header: %s)",
+            _safe_log_url(url), _safe_log_url(converted_url), original_host,
+        )
         return converted_url, extra_headers
     
     return url, extra_headers
@@ -62,7 +70,12 @@ def convert_localhost_url(url: str) -> tuple[str, dict]:
 class WebsiteAnalyzer:
     """Analyze website structure, styles, and capture screenshots using Playwright."""
     
-    def __init__(self, timeout: int = 30000):
+    def __init__(
+        self,
+        timeout: int = 30000,
+        browser_context: Optional[BrowserContext] = None,
+        page_validator: Optional[Callable[[Page, str], Awaitable[None]]] = None,
+    ):
         """
         Initialize website analyzer.
         
@@ -71,12 +84,15 @@ class WebsiteAnalyzer:
         """
         self.timeout = timeout
         self.browser: Optional[Browser] = None
+        self.browser_context = browser_context
+        self.page_validator = page_validator
         self.playwright = None
     
     async def __aenter__(self):
         """Async context manager entry."""
-        self.playwright = await async_playwright().start()
-        self.browser = await self.playwright.chromium.launch(headless=True)
+        if self.browser_context is None:
+            self.playwright = await async_playwright().start()
+            self.browser = await self.playwright.chromium.launch(headless=True)
         return self
     
     async def __aexit__(self, exc_type, exc_val, exc_tb):
@@ -85,6 +101,16 @@ class WebsiteAnalyzer:
             await self.browser.close()
         if self.playwright:
             await self.playwright.stop()
+
+    async def _new_page(self, viewport: Dict, device_scale_factor: int = 1) -> Page:
+        if self.browser_context is not None:
+            page = await self.browser_context.new_page()
+            await page.set_viewport_size(viewport)
+            return page
+        return await self.browser.new_page(
+            viewport=viewport,
+            device_scale_factor=device_scale_factor,
+        )
     
     async def _execute_login_script(self, page: Page, login_script: str) -> None:
         """
@@ -109,6 +135,28 @@ class WebsiteAnalyzer:
             try:
                 raw = re.sub(r'^await\s+', '', line)
 
+                # Auto-detected login values are emitted with JSON string literals so
+                # selectors and credentials keep quotes and backslashes intact.
+                m_json_method = re.fullmatch(r"page\.(fill|click|waitForSelector)\((.*)\)", raw)
+                if m_json_method:
+                    method, raw_args = m_json_method.groups()
+                    try:
+                        args = json.loads(f"[{raw_args}]")
+                    except json.JSONDecodeError:
+                        args = None
+                    if method == "fill" and isinstance(args, list) and len(args) == 2 and all(isinstance(value, str) for value in args):
+                        await page.fill(args[0], args[1])
+                        logger.info("[%s] Auto login fill selector", idx)
+                        continue
+                    if method == "click" and isinstance(args, list) and len(args) == 1 and isinstance(args[0], str):
+                        await page.click(args[0])
+                        logger.info("[%s] Auto login click selector", idx)
+                        continue
+                    if method == "waitForSelector" and isinstance(args, list) and len(args) == 1 and isinstance(args[0], str):
+                        await page.wait_for_selector(args[0], timeout=30_000)
+                        logger.info("[%s] Auto login post-login selector found", idx)
+                        continue
+
                 # getByRole with fill/click
                 m_role = re.match(r"page\.getByRole\(['\"]([^'\"]+)['\"]\s*,\s*\{\s*name\s*:\s*['\"]([^'\"]+)['\"]\s*\}\s*\)\s*\.(fill|click)\(['\"]?(.*?)['\"]?\)$", raw)
                 if m_role:
@@ -116,7 +164,7 @@ class WebsiteAnalyzer:
                     target = page.get_by_role(role, name=name)
                     if action == 'fill':
                         await target.fill(value)
-                        logger.info(f"[{idx}] Raw role {role} name {name} fill -> {value}")
+                        logger.info("[%s] Raw role %s name %s fill", idx, role, name)
                     else:
                         await target.click()
                         logger.info(f"[{idx}] Raw role {role} name {name} click")
@@ -128,7 +176,7 @@ class WebsiteAnalyzer:
                     method, selector, value = m_method.groups()
                     if method == 'fill':
                         await page.fill(selector, value or '')
-                        logger.info(f"[{idx}] Raw page.fill {selector} -> {value}")
+                        logger.info("[%s] Raw page.fill selector", idx)
                     else:
                         await page.click(selector)
                         logger.info(f"[{idx}] Raw page.click {selector}")
@@ -147,7 +195,7 @@ class WebsiteAnalyzer:
                 if m_goto:
                     url, wait_until, timeout = m_goto.groups()
                     await page.goto(url, wait_until=wait_until, timeout=int(timeout))
-                    logger.info(f"[{idx}] Raw page.goto {url} with waitUntil={wait_until} timeout={timeout}")
+                    logger.info("[%s] Raw page.goto %s with waitUntil=%s timeout=%s", idx, _safe_log_url(url), wait_until, timeout)
                     continue
 
                 # page.goto with Python-style kwargs in raw script
@@ -155,7 +203,7 @@ class WebsiteAnalyzer:
                 if m_goto_py:
                     url, wait_until, timeout = m_goto_py.groups()
                     await page.goto(url, wait_until=wait_until, timeout=int(timeout))
-                    logger.info(f"[{idx}] Raw page.goto {url} (pykw) wait_until={wait_until} timeout={timeout}")
+                    logger.info("[%s] Raw page.goto %s (pykw) wait_until=%s timeout=%s", idx, _safe_log_url(url), wait_until, timeout)
                     continue
 
                 # page.goto simple
@@ -181,14 +229,6 @@ class WebsiteAnalyzer:
 
         logger.info("Exiting _execute_login_script")
 
-    def _normalize_url_for_navigation_decision(self, value: str) -> str:
-        try:
-            parsed = urlparse(str(value or "").strip())
-        except Exception:
-            return str(value or "").strip().rstrip("/")
-        path = parsed.path.rstrip("/") or "/"
-        return urlunparse((parsed.scheme, parsed.netloc, path, parsed.params, parsed.query, ""))
-
     async def _prepare_page_state(
         self,
         page: Page,
@@ -202,16 +242,10 @@ class WebsiteAnalyzer:
         normalized_login_script = (login_script or "").strip()
         if normalized_login_script:
             logger.info("Login script provided; executing before analysis extraction.")
-            before_login_url = page.url
             await self._execute_login_script(page, normalized_login_script)
             await self._wait_for_spa_hydration(page)
-
-            after_login_url = page.url
-            if self._normalize_url_for_navigation_decision(after_login_url) == self._normalize_url_for_navigation_decision(before_login_url):
-                logger.info("Login script did not change URL; reopening target URL in authenticated context.")
-                await page.goto(url, wait_until="networkidle", timeout=self.timeout)
-            else:
-                logger.info("Login script changed URL to %s; keeping current post-login page state.", after_login_url)
+            logger.info("Login complete; opening target URL in authenticated context.")
+            await page.goto(url, wait_until="networkidle", timeout=self.timeout)
         else:
             logger.info("No login script provided; extracting default page state.")
 
@@ -224,6 +258,8 @@ class WebsiteAnalyzer:
             await self._dismiss_cookie_banners(page)
 
         await page.wait_for_timeout(250)
+        if self.page_validator:
+            await self.page_validator(page, url)
 
     def _build_component_selector_candidates(self, raw_selector: str) -> List[str]:
         """
@@ -849,9 +885,8 @@ class WebsiteAnalyzer:
         # Use higher DPR for full-page/component captures so text/images stay sharp
         # when compared against Figma exports (typically scale=2).
         capture_dpr = 2 if (screenshot_mode == "component" or full_page) else 1
-        page = await self.browser.new_page(
-            viewport=viewport or {"width": 1440, "height": 1024},
-            device_scale_factor=capture_dpr
+        page = await self._new_page(
+            viewport or {"width": 1440, "height": 1024}, capture_dpr
         )
         
         # Set extra headers (e.g., Host header for localhost dev servers)
@@ -1096,6 +1131,8 @@ class WebsiteAnalyzer:
                     )
 
                 component_box = await element.bounding_box()
+                if self.page_validator:
+                    await self.page_validator(page, url)
                 await element.screenshot(path=output_path, scale="device")
                 logger.info(f"Component screenshot saved: {output_path} (resolved selector: {resolved_selector})")
                 return {
@@ -1109,6 +1146,8 @@ class WebsiteAnalyzer:
                 }
 
             # Default full-page screenshot mode
+            if self.page_validator:
+                await self.page_validator(page, url)
             await page.screenshot(path=output_path, full_page=full_page, scale="device")
             
             logger.info(f"Screenshot saved: {output_path}")
@@ -1828,9 +1867,7 @@ class WebsiteAnalyzer:
         # Convert localhost URLs for Docker container access
         url, extra_headers = convert_localhost_url(url)
         
-        page = await self.browser.new_page(
-            viewport=viewport or {"width": 1440, "height": 1024}
-        )
+        page = await self._new_page(viewport or {"width": 1440, "height": 1024})
         
         # Set extra headers (e.g., Host header for localhost dev servers)
         if extra_headers:
@@ -1939,9 +1976,7 @@ class WebsiteAnalyzer:
         # Convert localhost URLs for Docker container access
         url, extra_headers = convert_localhost_url(url)
         
-        page = await self.browser.new_page(
-            viewport=viewport or {"width": 1440, "height": 1024}
-        )
+        page = await self._new_page(viewport or {"width": 1440, "height": 1024})
         
         # Set extra headers (e.g., Host header for localhost dev servers)
         if extra_headers:
@@ -2022,9 +2057,7 @@ class WebsiteAnalyzer:
         # Convert localhost URLs for Docker container access
         url, extra_headers = convert_localhost_url(url)
         
-        page = await self.browser.new_page(
-            viewport=viewport or {"width": 1440, "height": 1024}
-        )
+        page = await self._new_page(viewport or {"width": 1440, "height": 1024})
         
         # Set extra headers (e.g., Host header for localhost dev servers)
         if extra_headers:
@@ -2192,9 +2225,7 @@ class WebsiteAnalyzer:
         # Convert localhost URLs for Docker container access
         url, extra_headers = convert_localhost_url(url)
         
-        page = await self.browser.new_page(
-            viewport=viewport or {"width": 1440, "height": 1024}
-        )
+        page = await self._new_page(viewport or {"width": 1440, "height": 1024})
         
         # Set extra headers (e.g., Host header for localhost dev servers)
         if extra_headers:
@@ -2261,10 +2292,7 @@ class WebsiteAnalyzer:
         # Convert localhost URLs for Docker container access
         url, extra_headers = convert_localhost_url(url)
         
-        page = await self.browser.new_page(
-            viewport=viewport or {"width": 1440, "height": 1024},
-            device_scale_factor=2
-        )
+        page = await self._new_page(viewport or {"width": 1440, "height": 1024}, 2)
         
         # Set extra headers (e.g., Host header for localhost dev servers)
         if extra_headers:
@@ -2310,7 +2338,7 @@ class WebsiteAnalyzer:
         
         viewport = viewport or {"width": 1440, "height": 1024}
         
-        logger.info(f"Analyzing website: {url} with viewport {viewport}")
+        logger.info("Analyzing website: %s with viewport %s", _safe_log_url(url), viewport)
         
         # Capture screenshot with full page to get all scrollable content
         # The viewport width is used for responsive layout, full_page captures the entire height

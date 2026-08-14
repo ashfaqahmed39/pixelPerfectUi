@@ -10,6 +10,7 @@ export interface AdminSystemConfig {
   show_crop_screenshot_controls: boolean
   show_crop_figma_status_bar_control: boolean
   default_select_all_crop_controls: boolean
+  show_continue_with_google: boolean
   website_report_view_order: ReportViewMode[]
   website_report_default_view: ReportViewMode
   website_difference_height_mode: DifferenceHeightMode
@@ -28,6 +29,7 @@ export interface AdminSystemConfigUpdatePayload {
   show_crop_screenshot_controls: boolean
   show_crop_figma_status_bar_control: boolean
   default_select_all_crop_controls: boolean
+  show_continue_with_google: boolean
   website_report_view_order: ReportViewMode[]
   website_report_default_view: ReportViewMode
   website_difference_height_mode: DifferenceHeightMode

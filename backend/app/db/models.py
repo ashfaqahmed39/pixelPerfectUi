@@ -1,7 +1,8 @@
 """SQLAlchemy ORM models for Pixel Perfect UI."""
 
 from sqlalchemy import (
-    Column, String, Integer, Float, Boolean, Text, DateTime, ForeignKey, JSON, Enum
+    Column, String, Integer, Float, Boolean, Text, DateTime, ForeignKey, JSON, Enum,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import relationship, declarative_mixin, declared_attr
 from sqlalchemy.sql import func
@@ -57,6 +58,9 @@ class User(Base, TimestampMixin):
     comparisons = relationship("Comparison", back_populates="user", cascade="all, delete-orphan")
     otp_tokens = relationship("OTPToken", back_populates="user", cascade="all, delete-orphan")
     reset_tokens = relationship("ResetToken", back_populates="user", cascade="all, delete-orphan")
+    google_browser_profiles = relationship(
+        "GoogleBrowserProfile", back_populates="user", cascade="all, delete-orphan"
+    )
 
     def __repr__(self):
         return f"<User {self.email}>"
@@ -72,6 +76,33 @@ class SystemConfig(Base, TimestampMixin):
 
     def __repr__(self):
         return f"<SystemConfig {self.key}={self.value}>"
+
+
+class GoogleBrowserProfile(Base, TimestampMixin):
+    """Encrypted browser profile associated with a user and target origin."""
+    __tablename__ = "google_browser_profiles"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "target_origin", name="uq_google_browser_profiles_user_origin"
+        ),
+    )
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    user_id = Column(String(36), ForeignKey("users.id"), nullable=False, index=True)
+    target_origin = Column(String(2048), nullable=False)
+    login_url = Column(String(2048), nullable=True)
+    masked_email = Column(String(255), nullable=False)
+    status = Column(String(32), nullable=False, default="pending", index=True)
+    encrypted_profile_path = Column(String(2048), nullable=True)
+    last_saved_at = Column(DateTime, nullable=True)
+    last_verified_at = Column(DateTime, nullable=True)
+    last_used_at = Column(DateTime, nullable=True)
+    last_error = Column(Text, nullable=True)
+
+    user = relationship("User", back_populates="google_browser_profiles")
+
+    def __repr__(self):
+        return f"<GoogleBrowserProfile {self.id} - {self.status}>"
 
 
 class Comparison(Base, TimestampMixin):

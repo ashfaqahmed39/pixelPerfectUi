@@ -285,6 +285,17 @@ docker-compose down -v
 | **Backend** | pixel-perfect-backend | 8000 | FastAPI API |
 | **Frontend** | pixel-perfect-frontend | 5173 | React App |
 
+### Optional Google Session Profiles
+
+Google session persistence stays disabled until an age identity is provisioned. Run this once from the repository root, then put the printed recipient in `.env` as `GOOGLE_SESSION_AGE_RECIPIENT`:
+
+```bash
+cd backend
+./scripts/provision_google_session_key.sh
+```
+
+Compose mounts `backend/.google-session` read-only by default. Set `GOOGLE_SESSION_AGE_KEY_DIR_HOST` to use another host directory containing `keys.txt`. The setup API reports a configuration error without affecting normal login, app comparison, or backend startup when age keys or a supported browser are unavailable.
+
 ### Access Points
 | Service | URL |
 |---------|-----|

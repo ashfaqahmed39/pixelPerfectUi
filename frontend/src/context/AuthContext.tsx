@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
-import axios from 'axios'
+import type { AxiosInstance } from 'axios'
 
 interface User {
   id: string
@@ -33,29 +33,38 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
 const TOKEN_KEY = 'auth_token'
+let axiosPromise: Promise<AxiosInstance> | null = null
+
+const getHttpClient = () => {
+  axiosPromise ??= import('axios').then(({ default: axios }) => axios)
+  return axiosPromise
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [token, setToken] = useState<string | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
+  const [isLoading, setIsLoading] = useState(false)
 
   // Load token from localStorage on mount
   useEffect(() => {
     const storedToken = localStorage.getItem(TOKEN_KEY)
     if (storedToken) {
+      setIsLoading(true)
       setToken(storedToken)
       // Set default auth header
-      axios.defaults.headers.common['Authorization'] = `Bearer ${storedToken}`
-      // Fetch user info
-      fetchUser(storedToken)
+      getHttpClient().then((http) => {
+        http.defaults.headers.common['Authorization'] = `Bearer ${storedToken}`
+        return fetchUser(storedToken, http)
+      })
     } else {
       setIsLoading(false)
     }
   }, [])
 
-  const fetchUser = async (authToken: string) => {
+  const fetchUser = async (authToken: string, client?: AxiosInstance) => {
+    const http = client || await getHttpClient()
     try {
-      const response = await axios.get('/api/v1/auth/me', {
+      const response = await http.get('/api/v1/auth/me', {
         headers: { Authorization: `Bearer ${authToken}` }
       })
       setUser(response.data)
@@ -63,14 +72,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Token is invalid, clear it
       localStorage.removeItem(TOKEN_KEY)
       setToken(null)
-      delete axios.defaults.headers.common['Authorization']
+      delete http.defaults.headers.common['Authorization']
     } finally {
       setIsLoading(false)
     }
   }
 
   const login = async (email: string, password: string) => {
-    const response = await axios.post('/api/v1/auth/login', { email, password })
+    const http = await getHttpClient()
+    const response = await http.post('/api/v1/auth/login', { email, password })
     const { access_token } = response.data
     
     // Store token
@@ -78,14 +88,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setToken(access_token)
     
     // Set default auth header
-    axios.defaults.headers.common['Authorization'] = `Bearer ${access_token}`
+    http.defaults.headers.common['Authorization'] = `Bearer ${access_token}`
     
     // Fetch user info
-    await fetchUser(access_token)
+    await fetchUser(access_token, http)
   }
 
   const requestSignupOTP = async (email: string, password: string, fullName?: string): Promise<{ expiresInMinutes: number }> => {
-    const response = await axios.post('/api/v1/auth/signup/request-otp', {
+    const http = await getHttpClient()
+    const response = await http.post('/api/v1/auth/signup/request-otp', {
       email,
       password,
       full_name: fullName
@@ -94,7 +105,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const verifySignupOTP = async (email: string, otp: string): Promise<void> => {
-    const response = await axios.post('/api/v1/auth/signup/verify-otp', {
+    const http = await getHttpClient()
+    const response = await http.post('/api/v1/auth/signup/verify-otp', {
       email,
       otp
     })
@@ -105,14 +117,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setToken(access_token)
     
     // Set default auth header
-    axios.defaults.headers.common['Authorization'] = `Bearer ${access_token}`
+    http.defaults.headers.common['Authorization'] = `Bearer ${access_token}`
     
     // Fetch user info
-    await fetchUser(access_token)
+    await fetchUser(access_token, http)
   }
 
   const resendOTP = async (email: string): Promise<{ expiresInMinutes: number }> => {
-    const response = await axios.post('/api/v1/auth/signup/resend-otp', { email })
+    const http = await getHttpClient()
+    const response = await http.post('/api/v1/auth/signup/resend-otp', { email })
     return { expiresInMinutes: response.data.expires_in_minutes || 10 }
   }
 
@@ -120,11 +133,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem(TOKEN_KEY)
     setToken(null)
     setUser(null)
-    delete axios.defaults.headers.common['Authorization']
+    axiosPromise?.then((http) => delete http.defaults.headers.common['Authorization'])
   }
 
   const updateProfile = async (fullName?: string, profileImage?: string) => {
-    const response = await axios.put('/api/v1/auth/profile', {
+    const http = await getHttpClient()
+    const response = await http.put('/api/v1/auth/profile', {
       full_name: fullName,
       profile_image: profileImage
     })
@@ -132,7 +146,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const changePassword = async (currentPassword: string, newPassword: string) => {
-    await axios.put('/api/v1/auth/change-password', {
+    const http = await getHttpClient()
+    await http.put('/api/v1/auth/change-password', {
       current_password: currentPassword,
       new_password: newPassword
     })

@@ -39,6 +39,11 @@ services:
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
       - GOOGLE_REDIRECT_URI=${GOOGLE_REDIRECT_URI}
+      - GOOGLE_SESSION_STORAGE_DIR=/app/google-sessions
+      - GOOGLE_SESSION_AGE_RECIPIENT=${GOOGLE_SESSION_AGE_RECIPIENT:-}
+      - GOOGLE_SESSION_AGE_KEY_FILE=${GOOGLE_SESSION_AGE_KEY_FILE:-/run/google-session-keys/keys.txt}
+      - GOOGLE_SESSION_SETUP_HEADLESS=${GOOGLE_SESSION_SETUP_HEADLESS:-False}
+      - GOOGLE_SESSION_CAPTURE_HEADLESS=${GOOGLE_SESSION_CAPTURE_HEADLESS:-True}
       - ENVIRONMENT=${ENVIRONMENT:-production}
       - ADMIN_EMAIL=${ADMIN_EMAIL:-}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
@@ -54,7 +59,12 @@ services:
     volumes:
       - backend-outputs:/app/outputs
       - backend-uploads:/app/uploads
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+      - google-session-profiles:/app/google-sessions
+      - ${GOOGLE_SESSION_AGE_KEY_DIR_HOST:-./backend/.google-session}:/run/google-session-keys:ro
+    command: >-
+      sh -c 'Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+      export DISPLAY=:99;
+      exec uvicorn app.main:app --host 0.0.0.0 --port 8000'
     depends_on:
       db:
         condition: service_healthy
@@ -85,6 +95,7 @@ volumes:
   postgres-data:
   backend-outputs:
   backend-uploads:
+  google-session-profiles:
 
 networks:
   default:

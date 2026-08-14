@@ -84,6 +84,19 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_SECRET: Optional[str] = None
     GOOGLE_REDIRECT_URI: str = "http://localhost:8000/api/v1/auth/google/callback"
 
+    # Google browser profile persistence
+    GOOGLE_SESSION_STORAGE_DIR: str = "google-sessions"
+    GOOGLE_SESSION_AGE_RECIPIENT: Optional[str] = None
+    GOOGLE_SESSION_AGE_KEY_FILE: Optional[str] = None
+    GOOGLE_SESSION_SETUP_TTL_SECONDS: int = 900
+    GOOGLE_SESSION_SETUP_VIEWPORT_WIDTH: int = 1920
+    GOOGLE_SESSION_SETUP_VIEWPORT_HEIGHT: int = 1080
+    GOOGLE_SESSION_LOGIN_TIMEOUT_SECONDS: int = 180
+    GOOGLE_SESSION_CHROME_CHANNEL: str = "chrome"
+    GOOGLE_SESSION_ALLOW_BUNDLED_CHROMIUM_FALLBACK: bool = True
+    GOOGLE_SESSION_SETUP_HEADLESS: bool = False
+    GOOGLE_SESSION_CAPTURE_HEADLESS: bool = True
+
 @lru_cache()
 def get_settings() -> Settings:
     """Get cached settings instance."""

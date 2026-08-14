@@ -1,0 +1,12 @@
+User-agent: *
+Allow: /
+Disallow: /compare
+Disallow: /admin
+Disallow: /result/
+Disallow: /comparing-steps/
+Disallow: /login
+Disallow: /auth/
+Disallow: /reset-password
+Disallow: /forgot-password
+
+Sitemap: https://pixelperfectui.io/sitemap.xml
