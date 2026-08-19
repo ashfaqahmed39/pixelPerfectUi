@@ -3,8 +3,8 @@ FROM python:3.11-slim-bookworm
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
-# Increase Playwright CDN timeout for slow/unreliable networks during build
-ENV PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=300000
+# Let Playwright move to its fallback CDN promptly when an endpoint stalls.
+ENV PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=60000
 
 # Set working directory
 WORKDIR /app
@@ -89,22 +89,18 @@ RUN pip install --no-cache-dir --timeout=1000 --retries=5 \
 # Install remaining dependencies
 RUN pip install --no-cache-dir --timeout=1000 --retries=5 -r requirements.txt
 
-# Install Playwright browsers (skip install-deps as we installed manually)
-# Retry to handle transient CDN/DNS failures. Do not fail image build if all retries fail;
-# the app startup path also attempts browser installation with check=False.
+# Install Playwright browsers (skip install-deps as we installed manually).
+# Bound each attempt so a stalled CDN cannot block the image build indefinitely.
 RUN set -eux; \
-    success=0; \
-    for attempt in 1 2 3 4 5; do \
-      echo "Playwright chromium install attempt ${attempt}/5"; \
-      if playwright install chromium; then \
-        success=1; \
-        break; \
+    for attempt in 1 2 3; do \
+      echo "Playwright chromium install attempt ${attempt}/3"; \
+      if timeout 10m playwright install chromium; then \
+        exit 0; \
       fi; \
       sleep $((attempt * 15)); \
     done; \
-    if [ "$success" -ne 1 ]; then \
-      echo "WARNING: Playwright Chromium download failed during image build. Continuing."; \
-    fi
+    echo "Playwright Chromium download failed after 3 attempts" >&2; \
+    exit 1
 
 # xvfb-run uses xauth to create its temporary display authorization file.
 RUN apt-get update \
