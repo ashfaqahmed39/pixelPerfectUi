@@ -4,12 +4,13 @@ import './blog.css'
 
 interface BlogLayoutProps {
   children: ReactNode
+  activePage?: 'blog' | 'marketing'
 }
 
 type BlogTheme = 'light' | 'dark'
 const THEME_STORAGE_KEY = 'pixel_perfect_portfolio_theme'
 
-export default function BlogLayout({ children }: BlogLayoutProps) {
+export default function BlogLayout({ children, activePage = 'blog' }: BlogLayoutProps) {
   const [theme, setTheme] = useState<BlogTheme>('light')
   const [isScrolled, setIsScrolled] = useState(false)
 
@@ -47,11 +48,11 @@ export default function BlogLayout({ children }: BlogLayoutProps) {
             <img src="/assets/branding/pixelperfect-logo.png" alt="Pixel Perfect UI" width="200" height="44" />
           </a>
           <nav className="blog-nav" aria-label="Primary navigation">
-            <a href="/#features">Features</a>
+            <a href="/pixel-perfect-ui-testing">UI Testing</a>
+            <a href="/figma-to-website-comparison">Figma Comparison</a>
+            <a href="/visual-regression-testing">Visual Regression</a>
             <a href="/#pricing">Pricing</a>
-            <a href="/#how-it-works">How It Works</a>
-            <a href="/blog" aria-current="page">Blog</a>
-            <a href="/#faq">FAQ</a>
+            <a href="/blog" aria-current={activePage === 'blog' ? 'page' : undefined}>Blog</a>
           </nav>
           <div className="blog-nav-actions">
             <button
@@ -78,6 +79,7 @@ export default function BlogLayout({ children }: BlogLayoutProps) {
           </div>
           <div className="blog-footer-links">
             <a href="/">Product</a>
+            <a href="/use-cases">Use Cases</a>
             <a href="/blog">Blog</a>
             <a href="mailto:support.pixelperfectui@gmail.com?subject=Pixel%20Perfect%20UI%20Support">Support</a>
           </div>

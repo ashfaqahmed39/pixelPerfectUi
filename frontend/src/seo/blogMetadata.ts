@@ -1,4 +1,4 @@
-import { blogArticles, getBlogArticle } from '../blog/blogArticles'
+import { blogArticles, getArticleWordCount, getBlogArticle, getReadingMinutes } from '../blog/blogArticles'
 import { siteMetadata } from './siteMetadata'
 
 export interface PublicPageMetadata {
@@ -7,6 +7,9 @@ export interface PublicPageMetadata {
   canonical: string
   type: 'website' | 'article'
   robots: string
+  kind: 'blog' | 'marketing'
+  modifiedAt: string
+  publishedAt?: string
   structuredData: object
 }
 
@@ -39,6 +42,8 @@ export function getBlogMetadata(pathname: string): PublicPageMetadata | undefine
       description: 'Practical guides for pixel perfect UI testing, web and mobile visual QA, regression testing, product reviews, and actionable QA reports.',
       canonical,
       type: 'website',
+      kind: 'blog',
+      modifiedAt: blogArticles.reduce((latest, article) => article.modifiedAt > latest ? article.modifiedAt : latest, '1970-01-01'),
       robots: 'index,follow,max-image-preview:large',
       structuredData: {
         '@context': 'https://schema.org',
@@ -68,6 +73,9 @@ export function getBlogMetadata(pathname: string): PublicPageMetadata | undefine
     description: article.description,
     canonical,
     type: 'article',
+    kind: 'blog',
+    modifiedAt: article.modifiedAt,
+    publishedAt: article.publishedAt,
     robots: 'index,follow,max-image-preview:large',
     structuredData: {
       '@context': 'https://schema.org',
@@ -82,6 +90,9 @@ export function getBlogMetadata(pathname: string): PublicPageMetadata | undefine
           mainEntityOfPage: canonical,
           datePublished: article.publishedAt,
           dateModified: article.modifiedAt,
+          image: siteMetadata.image,
+          wordCount: getArticleWordCount(article),
+          timeRequired: `PT${getReadingMinutes(article)}M`,
           keywords: article.keywords.join(', '),
           author: { '@id': organizationId },
           publisher: { '@id': organizationId },

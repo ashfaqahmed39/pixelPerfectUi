@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { Mail, Lock, User, Loader2, CheckCircle, ArrowRight, Eye, EyeOff, Sparkles, Zap, Shield, BarChart3, KeyRound, RefreshCw, ArrowLeft } from 'lucide-react'
 import { toast } from 'react-toastify'
 import { useAuth } from '../context/AuthContext'
+import { trackEvent } from '../analytics/googleAnalytics'
 
 type AuthTab = 'login' | 'signup'
 type SignupStep = 'form' | 'otp'
@@ -111,6 +112,7 @@ export default function AuthPage({ onForgotPassword }: AuthPageProps) {
     try {
       if (activeTab === 'login') {
         await login(email, password)
+        trackEvent('login', { method: 'email' })
         toast.success('Welcome back!')
         resetForm()
       } else {
@@ -140,6 +142,7 @@ export default function AuthPage({ onForgotPassword }: AuthPageProps) {
     setIsLoading(true)
     try {
       await verifySignupOTP(email, otpCode)
+      trackEvent('sign_up', { method: 'email_otp' })
       toast.success('Account created successfully!')
       resetForm()
     } catch (error: any) {
