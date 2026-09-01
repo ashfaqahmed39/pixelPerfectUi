@@ -1,6 +1,5 @@
 const CONSENT_STORAGE_KEY = 'pixel_perfect_analytics_consent'
 const measurementId = import.meta.env.VITE_GA_MEASUREMENT_ID?.trim()
-const ahrefsAnalyticsKey = 'xf7kztMmqvHWhDUamEdHVQ'
 
 type AnalyticsConsent = 'granted' | 'denied'
 type EventParameters = Record<string, string | number | boolean | undefined>
@@ -54,14 +53,6 @@ export function initializeGoogleAnalytics() {
     document.head.appendChild(script)
   }
 
-  if (!document.querySelector('script[data-pixel-perfect-ahrefs]')) {
-    const ahrefsScript = document.createElement('script')
-    ahrefsScript.async = true
-    ahrefsScript.src = 'https://analytics.ahrefs.com/analytics.js'
-    ahrefsScript.dataset.key = ahrefsAnalyticsKey
-    ahrefsScript.dataset.pixelPerfectAhrefs = 'true'
-    document.head.appendChild(ahrefsScript)
-  }
 }
 
 export function trackEvent(name: string, parameters: EventParameters = {}) {
@@ -74,4 +65,4 @@ export function trackCtaClick(location: string, destination: string) {
   trackEvent('cta_click', { location, destination })
 }
 
-export const analyticsConfigured = Boolean(measurementId || ahrefsAnalyticsKey)
+export const analyticsConfigured = Boolean(measurementId)
