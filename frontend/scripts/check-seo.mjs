@@ -63,10 +63,20 @@ const blogSlugs = [
   'mobile-app-visual-qa-last-man-stands',
 ]
 const blogRoutes = ['/blog', ...blogSlugs.map((slug) => `/blog/${slug}`)]
+const marketingRoutes = [
+  '/figma-to-website-comparison',
+  '/figma-to-mobile-app-comparison',
+  '/pixel-perfect-ui-testing',
+  '/visual-regression-testing',
+  '/website-screenshot-comparison',
+  '/ui-testing-tool',
+  '/use-cases',
+]
+const publicRoutes = [...marketingRoutes, ...blogRoutes]
 const titles = new Set()
 const descriptions = new Set()
 
-for (const route of blogRoutes) {
+for (const route of publicRoutes) {
   const routeHtml = await readFile(resolve(root, 'dist', route.slice(1), 'index.html'), 'utf8')
   const canonical = `https://pixelperfectui.io${route}`
   const title = routeHtml.match(/<title>(.*?)<\/title>/)?.[1]
@@ -79,9 +89,15 @@ for (const route of blogRoutes) {
   if (title) titles.add(title)
   if (description) descriptions.add(description)
   expect(!routeHtml.includes('__STRUCTURED_DATA__'), `${route} structured data placeholder remains`)
-  expect(/<link rel="stylesheet" crossorigin href="\/assets\/BlogApp-[^"]+\.css">/.test(routeHtml), `${route} blog stylesheet is missing`)
+  if (route.startsWith('/blog')) {
+    expect(/<link rel="stylesheet" crossorigin href="\/assets\/BlogLayout-[^"]+\.css">/.test(routeHtml), `${route} blog stylesheet is missing`)
+  } else {
+    expect(/<link rel="stylesheet" crossorigin href="\/assets\/MarketingApp-[^"]+\.css">/.test(routeHtml), `${route} marketing stylesheet is missing`)
+    expect(routeHtml.includes('"@type":"WebPage"') && routeHtml.includes('"@type":"FAQPage"'), `${route} marketing schema is incomplete`)
+    expect(routeHtml.includes('Start a comparison'), `${route} conversion action is missing`)
+  }
   expect(sitemap.includes(`<loc>${canonical}</loc>`), `${route} is missing from sitemap`)
-  if (route !== '/blog') {
+  if (route.startsWith('/blog/')) {
     expect(routeHtml.includes('"@type":"BlogPosting"'), `${route} BlogPosting schema is missing`)
     expect(routeHtml.includes('"@type":"BreadcrumbList"'), `${route} breadcrumb schema is missing`)
     expect(routeHtml.includes('<article class="blog-article">'), `${route} article content was not prerendered`)
@@ -92,8 +108,8 @@ for (const route of blogRoutes) {
 }
 
 expect(sitemap.includes('<loc>https://pixelperfectui.io/</loc>'), 'Homepage is missing from sitemap')
-expect((sitemap.match(/<loc>/g) || []).length === 12, 'Sitemap must contain exactly 12 public URLs')
+expect((sitemap.match(/<loc>/g) || []).length === publicRoutes.length + 1, `Sitemap must contain exactly ${publicRoutes.length + 1} public URLs`)
 expect(!/\/compare<|\/admin<|\/login</.test(sitemap), 'Private route appears in sitemap')
 
 if (failures.length) throw new Error(`SEO checks failed:\n- ${failures.join('\n- ')}`)
-console.log(`SEO checks passed for the homepage and ${blogRoutes.length} blog routes`)
+console.log(`SEO checks passed for the homepage and ${publicRoutes.length} public routes`)

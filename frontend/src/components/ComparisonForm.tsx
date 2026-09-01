@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { Play, Figma, Globe, Settings, Clock, Sparkles, Palette, Ruler, Type, ChevronDown, ChevronUp, Zap, Info, GitCompareArrows, Smartphone, Monitor, Camera, RefreshCw, Apple, CheckCircle2, Upload, KeyRound, Download, Copy } from 'lucide-react'
 import { toast } from 'react-toastify'
 import axios from 'axios'
+import { trackEvent } from '../analytics/googleAnalytics'
 import FigmaOAuth from './FigmaOAuth'
 import PrivateLoginConfiguration, { buildAutoLoginScript } from './PrivateLoginConfiguration'
 import { useAuth } from '../context/AuthContext'
@@ -1691,6 +1692,14 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
           screenshot_mode: implementationTarget === 'app' ? 'fullpage' : screenshotMode,
           component_selector: implementationTarget === 'website' && screenshotMode === 'component' ? componentSelector.trim() : null,
         },
+      })
+
+      trackEvent('comparison_start', {
+        implementation_target: implementationTarget,
+        implementation_source: implementationTarget === 'app'
+          ? (appInputMode === 'upload' ? 'app_upload' : 'app_capture')
+          : (websiteSource === 'upload' ? 'website_upload' : 'website_url'),
+        reference_source: figmaSource === 'link' ? 'figma_link' : 'image_upload',
       })
 
       if (figmaSource === 'link') {

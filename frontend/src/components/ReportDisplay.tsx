@@ -8,6 +8,7 @@ import { useAuth } from '../context/AuthContext'
 import type { DiffReport } from '../types/report'
 import type { CachedFormData } from '../types/comparisonForm'
 import { saveCompletedPrivateLogin } from '../utils/privateLoginStorage'
+import { trackEvent } from '../analytics/googleAnalytics'
 import {
   DEFAULT_REPORT_VIEW_DEFAULTS,
   REPORT_VIEW_LABELS,
@@ -610,6 +611,10 @@ export default function ReportDisplay({
           }
           // Only show toast for new comparisons, not historical ones, and only once
           setToastShown(true)
+          trackEvent('comparison_complete', {
+            implementation_target: retryFormData?.implementationTarget || 'website',
+            implementation_source: retryFormData?.implementationSource || 'website_url',
+          })
           toast.success('Comparison completed successfully!')
           // Refresh user data to update comparison count
           refreshUser()

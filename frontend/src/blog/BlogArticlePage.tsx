@@ -1,4 +1,4 @@
-import { getBlogPath, getRelatedArticles } from './blogArticles'
+import { getArticleProductPath, getBlogPath, getReadingMinutes, getRelatedArticles } from './blogArticles'
 import type { BlogArticle } from './blogTypes'
 import BlogLayout from './BlogLayout'
 
@@ -19,7 +19,7 @@ export default function BlogArticlePage({ article }: { article: BlogArticle }) {
               <span>Pixel Perfect UI Editorial</span>
               <span>Published <time dateTime={article.publishedAt}>{article.publishedAt}</time></span>
               <span>Updated <time dateTime={article.modifiedAt}>{article.modifiedAt}</time></span>
-              <span>{article.readingMinutes} min read</span>
+              <span>{getReadingMinutes(article)} min read</span>
             </div>
           </header>
 
@@ -49,7 +49,7 @@ export default function BlogArticlePage({ article }: { article: BlogArticle }) {
                 <span className="blog-kicker">Put the workflow into practice</span>
                 <h2>See visual differences instead of describing them.</h2>
                 <p>Compare Figma or image references with websites and mobile apps using visual evidence your whole team can review.</p>
-                <a href="/compare" className="blog-button">Try Pixel Perfect UI</a>
+                <a href={getArticleProductPath(article)} className="blog-button">Explore the related workflow</a>
               </section>
             </div>
           </div>

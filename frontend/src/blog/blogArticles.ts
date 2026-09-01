@@ -1,6 +1,6 @@
 import type { BlogArticle } from './blogTypes'
 
-const dates = { publishedAt: '2026-08-13', modifiedAt: '2026-08-13' }
+const dates = { publishedAt: '2026-08-13', modifiedAt: '2026-08-26' }
 const illustrativeDisclosure = 'These figures demonstrate how a team could track the workflow; they are not measured client results.'
 
 export const blogArticles: BlogArticle[] = [
@@ -16,6 +16,7 @@ export const blogArticles: BlogArticle[] = [
       { id: 'workflow', title: 'A repeatable testing workflow', bullets: ['Choose the approved Figma frame or reference image.', 'Capture the website or mobile app at the matching viewport.', 'Align dimensions and compare in split, overlay, and pixel-difference views.', 'Classify differences by severity and assign clear owners.', 'Re-run the comparison after fixes and retain the report for approval.'] },
       { id: 'roles', title: 'How each role contributes', paragraphs: ['Designers define the intended result, developers resolve implementation drift, QA teams validate repeatability, and product managers decide release impact. Shared visual evidence removes ambiguity from handoffs and keeps feedback tied to a specific region of the interface.'] },
       { id: 'measurement', title: 'Measure improvement without misleading precision', paragraphs: ['Track consistent indicators such as unresolved mismatch regions, severity, review time, and repeat comparisons. Treat accuracy scores as decision support rather than a substitute for accessibility, usability, or functional testing.'], callout: { title: 'Illustrative example', text: `A team could record a change from 18 review comments to 6 and reduce a visual approval cycle from 90 minutes to 35 minutes. ${illustrativeDisclosure}`, illustrative: true } },
+      { id: 'configuration', title: 'Record the comparison configuration', paragraphs: ['A result is only reproducible when the team records the reference version, implementation source, viewport width and height, device or browser conditions, crop, tolerance, content state, and excluded dynamic regions. Keep these details with the defect or release record.'], bullets: ['Reference file and frame identifier', 'Implementation URL, build, or screenshot', 'Viewport, device, zoom, and orientation', 'Theme, account, locale, and test data', 'Known dynamic regions and accepted differences'] },
     ],
   },
   {
@@ -30,6 +31,7 @@ export const blogArticles: BlogArticle[] = [
       { id: 'visual-testing', title: 'Visual testing validates appearance', paragraphs: ['Visual testing compares what was rendered with a design or approved reference. It catches clipped text, incorrect fonts, spacing drift, missing assets, color changes, and responsive layout problems that behavioral assertions often miss.'] },
       { id: 'regression', title: 'Visual regression protects an established baseline', paragraphs: ['Visual regression testing compares a new build with a previously accepted build. It is especially valuable after shared CSS changes, component-library updates, dependency upgrades, and responsive refactors. A design comparison asks whether implementation matches intent; regression testing asks whether an accepted interface changed unexpectedly.'] },
       { id: 'combine', title: 'Use the methods together', bullets: ['Use functional UI tests for critical journeys.', 'Use design comparison before accepting new or redesigned interfaces.', 'Use visual regression checks to protect stable screens.', 'Keep accessibility tests separate because visual similarity does not prove accessibility.'] },
+      { id: 'decision-table', title: 'Choose the test from the question you need answered', paragraphs: ['If the question is “Can a customer complete checkout?”, use functional UI testing. If it is “Does this build match the approved design?”, use design comparison. If it is “Did an accepted screen change unexpectedly?”, use visual regression. If it is “Can everyone operate the interface?”, use accessibility testing.'], bullets: ['Behavior changed: functional or end-to-end test', 'New interface fidelity: Figma or image comparison', 'Unexpected visible change: accepted-baseline comparison', 'Keyboard or assistive technology: accessibility test', 'Loading or interaction delay: performance test'] },
     ],
   },
   {
@@ -44,6 +46,7 @@ export const blogArticles: BlogArticle[] = [
       { id: 'visual', title: 'Review the visible interface', bullets: ['Typography: family, weight, size, line height, wrapping, and truncation.', 'Layout: grid, alignment, spacing, container width, and overflow.', 'Color and effects: fills, borders, shadows, gradients, and opacity.', 'Assets: image crop, icon size, resolution, and loading fallback.', 'States: hover, focus, active, disabled, empty, loading, and error.'] },
       { id: 'responsive', title: 'Test responsive transitions', paragraphs: ['Do not check only common device presets. Test just before and after breakpoints, with long labels, enlarged text, and narrow content areas. Visual comparison at matching widths makes layout jumps and accidental overflow easier to isolate.'] },
       { id: 'release', title: 'Define a release decision', bullets: ['Block defects that hide content, prevent interaction, or break brand-critical layouts.', 'Schedule minor cosmetic differences with an owner and rationale.', 'Attach comparison evidence to the release ticket.', 'Re-test changed regions and one neighboring viewport.'] },
+      { id: 'evidence', title: 'Capture evidence another person can reproduce', paragraphs: ['For each defect, include the page, component, visible state, viewport, approved reference, implementation capture, expected result, actual result, severity, and the comparison view that best explains the mismatch. Do not rely on a cropped image without its dimensions and context.'] },
     ],
   },
   {
@@ -58,6 +61,7 @@ export const blogArticles: BlogArticle[] = [
       { id: 'conditions', title: 'Control comparison conditions', bullets: ['Match design dimensions and display density.', 'Account for safe areas, status bars, and navigation regions.', 'Stabilize time, network content, animations, and test data.', 'Capture light and dark themes where supported.', 'Test the software keyboard, rotation, and enlarged text.'] },
       { id: 'defects', title: 'Prioritize mobile-specific defects', paragraphs: ['Clipped actions, content under system bars, tiny touch targets, keyboard overlap, and unreadable contrast deserve more weight than a small decorative offset. Review complete tasks as well as isolated screens so visual fixes do not damage interaction.'] },
       { id: 'cadence', title: 'Create a sustainable cadence', bullets: ['Compare redesigned screens against Figma during development.', 'Run a focused smoke set on every release candidate.', 'Run the broader device matrix before major releases.', 'Retain accepted references for later regression checks.'] },
+      { id: 'keyboard-safe-area', title: 'Test the states static designs often miss', paragraphs: ['Open the software keyboard on forms, rotate where supported, increase system text size, test long localized labels, and inspect loading, empty, error, offline, permission, and interrupted states. Compare only after the state is stable, but include these conditions in the overall mobile UI test strategy.'] },
     ],
   },
   {
@@ -72,6 +76,7 @@ export const blogArticles: BlogArticle[] = [
       { id: 'development', title: 'Compare during development', paragraphs: ['Early comparisons find structural drift while CSS and component decisions are still inexpensive to change. Start with layout and typography, then inspect assets, borders, shadows, and detailed spacing after the page geometry is stable.'] },
       { id: 'triage', title: 'Triage with shared evidence', bullets: ['Attach the reference, actual capture, viewport, and comparison view.', 'Describe the affected component rather than saying the page looks wrong.', 'Separate systemic defects from one-off content issues.', 'Assign severity according to user and release impact.'] },
       { id: 'production', title: 'Close the loop in production', paragraphs: ['After deployment, run a focused comparison against the approved reference to catch environment-specific fonts, asset paths, feature flags, and responsive behavior. Keep the final report with the release record.'] },
+      { id: 'handoff-record', title: 'Create a compact visual acceptance record', paragraphs: ['Store the Figma frame or exported reference, implementation URL or build, target dimensions, known deviations, comparison report, unresolved accepted issues, and final approver together. This record prevents later regression checks from treating undocumented drift as an approved baseline.'] },
     ],
   },
   {
@@ -161,4 +166,33 @@ export function getRelatedArticles(article: BlogArticle) {
     const related = getBlogArticle(slug)
     return related ? [related] : []
   })
+}
+
+export function getArticleWordCount(article: BlogArticle) {
+  const text = [
+    article.title,
+    article.description,
+    article.summary,
+    ...article.sections.flatMap((section) => [
+      section.title,
+      ...(section.paragraphs || []),
+      ...(section.bullets || []),
+      section.callout?.title || '',
+      section.callout?.text || '',
+    ]),
+  ].join(' ')
+  return text.trim().split(/\s+/).filter(Boolean).length
+}
+
+export function getReadingMinutes(article: BlogArticle) {
+  return Math.max(1, Math.ceil(getArticleWordCount(article) / 200))
+}
+
+export function getArticleProductPath(article: BlogArticle) {
+  if (article.slug === 'pixel-perfect-ui-testing-guide') return '/pixel-perfect-ui-testing'
+  if (article.slug === 'ui-testing-vs-visual-testing-vs-visual-regression') return '/visual-regression-testing'
+  if (article.category === 'Web QA') return '/figma-to-website-comparison'
+  if (article.category === 'Mobile QA') return '/figma-to-mobile-app-comparison'
+  if (article.category === 'QA Reporting') return '/ui-testing-tool'
+  return '/use-cases'
 }

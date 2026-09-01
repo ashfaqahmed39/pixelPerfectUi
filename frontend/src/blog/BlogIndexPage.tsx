@@ -1,4 +1,4 @@
-import { blogArticles, getBlogPath } from './blogArticles'
+import { blogArticles, getBlogPath, getReadingMinutes } from './blogArticles'
 import BlogLayout from './BlogLayout'
 
 const featuredArticle = blogArticles.find((article) => article.featured) ?? blogArticles[0]
@@ -9,7 +9,7 @@ function ArticleCard({ article }: { article: (typeof blogArticles)[number] }) {
     <article className="blog-card">
       <div className="blog-card-meta">
         <span>{article.category}</span>
-        <span>{article.readingMinutes} min read</span>
+        <span>{getReadingMinutes(article)} min read</span>
       </div>
       <h2><a href={getBlogPath(article)}>{article.title}</a></h2>
       <p>{article.summary}</p>
@@ -40,7 +40,7 @@ export default function BlogIndexPage() {
 
         <section className="blog-container blog-featured" aria-labelledby="featured-title">
           <div className="blog-featured-copy">
-            <span className="blog-kicker">Featured guide · {featuredArticle.readingMinutes} min read</span>
+            <span className="blog-kicker">Featured guide · {getReadingMinutes(featuredArticle)} min read</span>
             <h2 id="featured-title"><a href={getBlogPath(featuredArticle)}>{featuredArticle.title}</a></h2>
             <p>{featuredArticle.description}</p>
             <a href={getBlogPath(featuredArticle)} className="blog-button">Explore the guide</a>
