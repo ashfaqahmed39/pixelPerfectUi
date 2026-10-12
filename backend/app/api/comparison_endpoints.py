@@ -20,7 +20,7 @@ from app.models.schemas import (
     JobListItem,
     DeleteResponse
 )
-from app.models.user import ComparisonFormDefaultsResponse, UserResponse
+from app.models.user import ComparisonFormDefaultsResponse, ReportViewDefaultsResponse, UserResponse
 from app.services.auth import get_current_user
 from app.services.user_service import user_db
 from app.services.figma_extractor import (
@@ -36,6 +36,11 @@ from app.services.comparison_service import history_db
 from app.services.system_config_service import system_config_service
 from app.utils.image_utils import create_visual_diff
 from app.config import get_settings
+from app.db.base import get_db
+from app.services.google_profile_service import GoogleProfileAccessError, get_owned_profile
+from app.services.google_profile_storage import GoogleProfileStorage
+from app.services.google_url_security import validate_public_target_url
+from sqlalchemy.orm import Session
 from app.tasks.comparison_tasks import (
     enqueue_comparison_job,
     enqueue_responsive_comparison_job,
@@ -169,10 +174,39 @@ def _recalculate_report_for_ignored(report: DiffReport, ignored_ids: List[str]) 
 async def create_comparison(
     request: ComparisonRequest,
     background_tasks: BackgroundTasks,
-    current_user: Optional[UserResponse] = Depends(get_current_user)
+    current_user: Optional[UserResponse] = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> ComparisonResponse:
     """Create a new UI comparison job."""
     figma_token_cooldown_seconds: Optional[int] = None
+
+    google_profile_id = request.options.google_profile_id if request.options else None
+    if google_profile_id:
+        if current_user is None:
+            raise HTTPException(status_code=401, detail="Authentication is required for Google profiles")
+        if request.implementation_target != "website" or request.website_input.type != "url":
+            raise HTTPException(
+                status_code=422,
+                detail="Google profiles can only be used with website URL comparisons",
+            )
+        try:
+            await validate_public_target_url(request.website_input.value)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        try:
+            profile = get_owned_profile(
+                db, google_profile_id, current_user.id, request.website_input.value
+            )
+            profile_ready = profile.status == "ready" and bool(profile.encrypted_profile_path)
+            archive_ready = GoogleProfileStorage().archive_path(profile.id).is_file()
+            db.rollback()
+        except GoogleProfileAccessError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if not profile_ready or not archive_ready:
+            raise HTTPException(
+                status_code=409,
+                detail="The saved Google session is not ready. Reconnect it before comparison.",
+            )
 
     if request.figma_input.type == "url":
         token = (request.figma_input.access_token or "").strip()
@@ -264,6 +298,12 @@ async def create_comparison(
 async def get_comparison_form_defaults() -> ComparisonFormDefaultsResponse:
     """Return public-safe defaults for the comparison form."""
     return ComparisonFormDefaultsResponse(**system_config_service.get_comparison_form_defaults())
+
+
+@router.get("/report-view-defaults", response_model=ReportViewDefaultsResponse)
+async def get_report_view_defaults() -> ReportViewDefaultsResponse:
+    """Return public-safe visual comparison tab order and defaults."""
+    return ReportViewDefaultsResponse(**system_config_service.get_report_view_defaults())
 
 
 @router.post("/compare/cooldown-status")
@@ -595,6 +635,12 @@ async def create_responsive_comparison(
 ) -> ComparisonResponse:
     """Create a responsive UI comparison job that tests multiple viewports."""
     figma_token_cooldown_seconds: Optional[int] = None
+
+    if request.options and request.options.google_profile_id:
+        raise HTTPException(
+            status_code=422,
+            detail="Google profiles are not supported for responsive comparison jobs",
+        )
 
     if request.figma_input.type == "url":
         token = (request.figma_input.access_token or "").strip()

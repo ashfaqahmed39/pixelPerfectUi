@@ -68,6 +68,14 @@ class UIComparator:
             self.max_issue_previews = int(system_config_service.get_max_issue_previews())
         except Exception:
             self.max_issue_previews = 80
+        try:
+            report_view_defaults = system_config_service.get_report_view_defaults()
+            self.difference_height_modes = {
+                target: report_view_defaults.get(target, {}).get("difference_height_mode", "expected")
+                for target in ("website", "app")
+            }
+        except Exception:
+            self.difference_height_modes = {"website": "expected", "app": "expected"}
         self.min_detail_match_confidence = 0.55
         self.min_dimension_confidence = 0.62
         # A nearby website text must share this much similarity before we call it the
@@ -171,6 +179,11 @@ class UIComparator:
             diff.evidence_skip_reason = None
 
         return differences
+
+    def _get_difference_height_mode(self, website_data: Dict) -> str:
+        target = str(website_data.get("metadata", {}).get("implementation_target", "website")).lower()
+        target = "app" if target == "app" else "website"
+        return self.difference_height_modes.get(target, "expected")
     
     def _run_visual_comparison(
         self,
@@ -212,7 +225,11 @@ class UIComparator:
                 )
 
                 similarity_start = time.perf_counter()
-                similarity_scores = calculate_similarity(figma_img, website_screenshot)
+                similarity_scores = calculate_similarity(
+                    figma_img,
+                    website_screenshot,
+                    self._get_difference_height_mode(website_data),
+                )
                 logger.info(
                     "VisualTiming stage=comparator_calculate_similarity elapsed_ms=%d job_id=%s overall=%.2f",
                     int((time.perf_counter() - similarity_start) * 1000),
@@ -1742,7 +1759,11 @@ class UIComparator:
             return 0.0
         figma_img = list(figma_screenshot.values())[0] if isinstance(figma_screenshot, dict) else figma_screenshot
         try:
-            similarity = calculate_similarity(figma_img, website_screenshot)
+            similarity = calculate_similarity(
+                figma_img,
+                website_screenshot,
+                self._get_difference_height_mode(website_data),
+            )
             return max(0.0, min(float(similarity.get("overall", 0.0)) / 100.0, 1.0))
         except Exception:
             return 0.0

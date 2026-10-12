@@ -1,6 +1,6 @@
 """System configuration service backed by database storage."""
 
-from typing import Any, Dict
+from typing import Any, Dict, List
 import logging
 import os
 
@@ -46,6 +46,31 @@ SHOW_CROP_FIGMA_STATUS_BAR_CONTROL_DESCRIPTION = "Whether Figma status bar crop 
 COMPARISON_ENGINE_V2_KEY = "comparison_engine_v2"
 DEFAULT_COMPARISON_ENGINE_V2 = (os.getenv("COMPARISON_ENGINE_V2") or "false").strip().lower() in {"1", "true", "yes", "on"}
 COMPARISON_ENGINE_V2_DESCRIPTION = "Use the align-v1 comparison engine (geometric registration + pixel diff regions)"
+DEFAULT_SELECT_ALL_CROP_CONTROLS_KEY = "default_select_all_crop_controls"
+DEFAULT_SELECT_ALL_CROP_CONTROLS = (os.getenv("DEFAULT_SELECT_ALL_CROP_CONTROLS") or "false").strip().lower() in {"1", "true", "yes", "on"}
+DEFAULT_SELECT_ALL_CROP_CONTROLS_DESCRIPTION = "Whether all visible Figma and app crop controls are selected by default"
+
+SHOW_CONTINUE_WITH_GOOGLE_KEY = "show_continue_with_google"
+DEFAULT_SHOW_CONTINUE_WITH_GOOGLE = (os.getenv("SHOW_CONTINUE_WITH_GOOGLE") or "true").strip().lower() in {"1", "true", "yes", "on"}
+SHOW_CONTINUE_WITH_GOOGLE_DESCRIPTION = "Whether Continue with Google is available for private page login"
+
+REPORT_VIEW_MODES = ("split", "sideBySide", "overlay", "difference")
+DEFAULT_REPORT_VIEW_ORDER = ",".join(REPORT_VIEW_MODES)
+
+WEBSITE_REPORT_VIEW_ORDER_KEY = "website_report_view_order"
+WEBSITE_REPORT_VIEW_ORDER_DESCRIPTION = "Serialized visual comparison tab order for website reports"
+WEBSITE_REPORT_DEFAULT_VIEW_KEY = "website_report_default_view"
+WEBSITE_REPORT_DEFAULT_VIEW_DESCRIPTION = "Default visual comparison tab for website reports"
+
+APP_REPORT_VIEW_ORDER_KEY = "app_report_view_order"
+APP_REPORT_VIEW_ORDER_DESCRIPTION = "Serialized visual comparison tab order for app reports"
+APP_REPORT_DEFAULT_VIEW_KEY = "app_report_default_view"
+APP_REPORT_DEFAULT_VIEW_DESCRIPTION = "Default visual comparison tab for app reports"
+
+WEBSITE_DIFFERENCE_HEIGHT_MODE_KEY = "website_difference_height_mode"
+WEBSITE_DIFFERENCE_HEIGHT_MODE_DESCRIPTION = "Difference result height mode for website reports"
+APP_DIFFERENCE_HEIGHT_MODE_KEY = "app_difference_height_mode"
+APP_DIFFERENCE_HEIGHT_MODE_DESCRIPTION = "Difference result height mode for app reports"
 
 
 SYSTEM_CONFIG_DEFAULTS: Dict[str, Dict[str, str]] = {
@@ -85,6 +110,38 @@ SYSTEM_CONFIG_DEFAULTS: Dict[str, Dict[str, str]] = {
         "value": "true" if DEFAULT_COMPARISON_ENGINE_V2 else "false",
         "description": COMPARISON_ENGINE_V2_DESCRIPTION,
     },
+    DEFAULT_SELECT_ALL_CROP_CONTROLS_KEY: {
+        "value": "true" if DEFAULT_SELECT_ALL_CROP_CONTROLS else "false",
+        "description": DEFAULT_SELECT_ALL_CROP_CONTROLS_DESCRIPTION,
+    },
+    SHOW_CONTINUE_WITH_GOOGLE_KEY: {
+        "value": "true" if DEFAULT_SHOW_CONTINUE_WITH_GOOGLE else "false",
+        "description": SHOW_CONTINUE_WITH_GOOGLE_DESCRIPTION,
+    },
+    WEBSITE_REPORT_VIEW_ORDER_KEY: {
+        "value": DEFAULT_REPORT_VIEW_ORDER,
+        "description": WEBSITE_REPORT_VIEW_ORDER_DESCRIPTION,
+    },
+    WEBSITE_REPORT_DEFAULT_VIEW_KEY: {
+        "value": "split",
+        "description": WEBSITE_REPORT_DEFAULT_VIEW_DESCRIPTION,
+    },
+    APP_REPORT_VIEW_ORDER_KEY: {
+        "value": DEFAULT_REPORT_VIEW_ORDER,
+        "description": APP_REPORT_VIEW_ORDER_DESCRIPTION,
+    },
+    APP_REPORT_DEFAULT_VIEW_KEY: {
+        "value": "split",
+        "description": APP_REPORT_DEFAULT_VIEW_DESCRIPTION,
+    },
+    WEBSITE_DIFFERENCE_HEIGHT_MODE_KEY: {
+        "value": "expected",
+        "description": WEBSITE_DIFFERENCE_HEIGHT_MODE_DESCRIPTION,
+    },
+    APP_DIFFERENCE_HEIGHT_MODE_KEY: {
+        "value": "expected",
+        "description": APP_DIFFERENCE_HEIGHT_MODE_DESCRIPTION,
+    },
 }
 
 
@@ -114,6 +171,46 @@ class SystemConfigService:
         if normalized in {"0", "false", "no", "off"}:
             return False
         return default
+
+    @staticmethod
+    def _parse_report_view_order(value: str) -> List[str]:
+        modes = [item.strip() for item in str(value or "").split(",") if item.strip()]
+        if len(modes) != len(REPORT_VIEW_MODES) or set(modes) != set(REPORT_VIEW_MODES):
+            return list(REPORT_VIEW_MODES)
+        return modes
+
+    @staticmethod
+    def _validate_report_view_order(value: Any, field_name: str) -> List[str]:
+        if not isinstance(value, list):
+            raise ValueError(f"{field_name} must be a list")
+        modes = [str(item) for item in value]
+        if len(modes) != len(REPORT_VIEW_MODES) or set(modes) != set(REPORT_VIEW_MODES):
+            raise ValueError(f"{field_name} must contain each report view exactly once")
+        return modes
+
+    @staticmethod
+    def _parse_report_default_view(value: Any) -> str:
+        mode = str(value or "split")
+        return mode if mode in REPORT_VIEW_MODES else "split"
+
+    @staticmethod
+    def _validate_report_default_view(value: Any, field_name: str) -> str:
+        mode = str(value or "")
+        if mode not in REPORT_VIEW_MODES:
+            raise ValueError(f"{field_name} must be a valid report view")
+        return mode
+
+    @staticmethod
+    def _parse_difference_height_mode(value: Any) -> str:
+        mode = str(value or "expected")
+        return mode if mode in {"expected", "full"} else "expected"
+
+    @staticmethod
+    def _validate_difference_height_mode(value: Any, field_name: str) -> str:
+        mode = str(value or "")
+        if mode not in {"expected", "full"}:
+            raise ValueError(f"{field_name} must be 'expected' or 'full'")
+        return mode
 
     def get_free_comparisons_for_new_user(self) -> int:
         """Read free comparison default for new signups from DB."""
@@ -253,6 +350,32 @@ class SystemConfigService:
                 or "false",
                 DEFAULT_COMPARISON_ENGINE_V2,
             )
+            default_select_all_crop_controls = self._parse_bool(
+                repo.get_value(DEFAULT_SELECT_ALL_CROP_CONTROLS_KEY, "false") or "false",
+                False,
+            ) and show_crop_screenshot_controls and show_crop_figma_status_bar_control
+            show_continue_with_google = self._parse_bool(
+                repo.get_value(SHOW_CONTINUE_WITH_GOOGLE_KEY, "true") or "true",
+                True,
+            )
+            website_report_view_order = self._parse_report_view_order(
+                repo.get_value(WEBSITE_REPORT_VIEW_ORDER_KEY, DEFAULT_REPORT_VIEW_ORDER) or DEFAULT_REPORT_VIEW_ORDER
+            )
+            website_report_default_view = self._parse_report_default_view(
+                repo.get_value(WEBSITE_REPORT_DEFAULT_VIEW_KEY, "split")
+            )
+            app_report_view_order = self._parse_report_view_order(
+                repo.get_value(APP_REPORT_VIEW_ORDER_KEY, DEFAULT_REPORT_VIEW_ORDER) or DEFAULT_REPORT_VIEW_ORDER
+            )
+            app_report_default_view = self._parse_report_default_view(
+                repo.get_value(APP_REPORT_DEFAULT_VIEW_KEY, "split")
+            )
+            website_difference_height_mode = self._parse_difference_height_mode(
+                repo.get_value(WEBSITE_DIFFERENCE_HEIGHT_MODE_KEY, "expected")
+            )
+            app_difference_height_mode = self._parse_difference_height_mode(
+                repo.get_value(APP_DIFFERENCE_HEIGHT_MODE_KEY, "expected")
+            )
 
             return {
                 "free_comparisons_for_new_user": max(free_limit, 0),
@@ -264,6 +387,14 @@ class SystemConfigService:
                 "show_crop_screenshot_controls": show_crop_screenshot_controls,
                 "show_crop_figma_status_bar_control": show_crop_figma_status_bar_control,
                 "comparison_engine_v2": comparison_engine_v2,
+                "default_select_all_crop_controls": default_select_all_crop_controls,
+                "show_continue_with_google": show_continue_with_google,
+                "website_report_view_order": website_report_view_order,
+                "website_report_default_view": website_report_default_view,
+                "website_difference_height_mode": website_difference_height_mode,
+                "app_report_view_order": app_report_view_order,
+                "app_report_default_view": app_report_default_view,
+                "app_difference_height_mode": app_difference_height_mode,
             }
         finally:
             db.close()
@@ -275,6 +406,23 @@ class SystemConfigService:
             "default_implementation_target": config["default_implementation_target"],
             "show_crop_screenshot_controls": config["show_crop_screenshot_controls"],
             "show_crop_figma_status_bar_control": config["show_crop_figma_status_bar_control"],
+            "default_select_all_crop_controls": config["default_select_all_crop_controls"],
+            "show_continue_with_google": config["show_continue_with_google"],
+        }
+
+    def get_report_view_defaults(self) -> Dict[str, Any]:
+        config = self.get_admin_config()
+        return {
+            "website": {
+                "order": config["website_report_view_order"],
+                "default_view": config["website_report_default_view"],
+                "difference_height_mode": config["website_difference_height_mode"],
+            },
+            "app": {
+                "order": config["app_report_view_order"],
+                "default_view": config["app_report_default_view"],
+                "difference_height_mode": config["app_difference_height_mode"],
+            },
         }
 
     def update_admin_config(self, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -308,6 +456,36 @@ class SystemConfigService:
         # None/absent means "leave alone", not "disable" -- an older admin client that
         # does not know about this key must not silently turn the engine off.
         engine_v2 = payload.get("comparison_engine_v2")
+        default_select_all_crop_controls = (
+            bool(payload.get("default_select_all_crop_controls", False))
+            and show_crop_screenshot_controls
+            and show_crop_figma_status_bar_control
+        )
+        show_continue_with_google = bool(payload.get("show_continue_with_google", True))
+        website_report_view_order = self._validate_report_view_order(
+            payload.get("website_report_view_order"),
+            "website_report_view_order",
+        )
+        website_report_default_view = self._validate_report_default_view(
+            payload.get("website_report_default_view"),
+            "website_report_default_view",
+        )
+        app_report_view_order = self._validate_report_view_order(
+            payload.get("app_report_view_order"),
+            "app_report_view_order",
+        )
+        app_report_default_view = self._validate_report_default_view(
+            payload.get("app_report_default_view"),
+            "app_report_default_view",
+        )
+        website_difference_height_mode = self._validate_difference_height_mode(
+            payload.get("website_difference_height_mode"),
+            "website_difference_height_mode",
+        )
+        app_difference_height_mode = self._validate_difference_height_mode(
+            payload.get("app_difference_height_mode"),
+            "app_difference_height_mode",
+        )
 
         db = self._get_db()
         try:
@@ -344,6 +522,46 @@ class SystemConfigService:
                     "true" if bool(engine_v2) else "false",
                     COMPARISON_ENGINE_V2_DESCRIPTION,
                 )
+            repo.set_value(
+                DEFAULT_SELECT_ALL_CROP_CONTROLS_KEY,
+                "true" if default_select_all_crop_controls else "false",
+                DEFAULT_SELECT_ALL_CROP_CONTROLS_DESCRIPTION,
+            )
+            repo.set_value(
+                SHOW_CONTINUE_WITH_GOOGLE_KEY,
+                "true" if show_continue_with_google else "false",
+                SHOW_CONTINUE_WITH_GOOGLE_DESCRIPTION,
+            )
+            repo.set_value(
+                WEBSITE_REPORT_VIEW_ORDER_KEY,
+                ",".join(website_report_view_order),
+                WEBSITE_REPORT_VIEW_ORDER_DESCRIPTION,
+            )
+            repo.set_value(
+                WEBSITE_REPORT_DEFAULT_VIEW_KEY,
+                website_report_default_view,
+                WEBSITE_REPORT_DEFAULT_VIEW_DESCRIPTION,
+            )
+            repo.set_value(
+                APP_REPORT_VIEW_ORDER_KEY,
+                ",".join(app_report_view_order),
+                APP_REPORT_VIEW_ORDER_DESCRIPTION,
+            )
+            repo.set_value(
+                APP_REPORT_DEFAULT_VIEW_KEY,
+                app_report_default_view,
+                APP_REPORT_DEFAULT_VIEW_DESCRIPTION,
+            )
+            repo.set_value(
+                WEBSITE_DIFFERENCE_HEIGHT_MODE_KEY,
+                website_difference_height_mode,
+                WEBSITE_DIFFERENCE_HEIGHT_MODE_DESCRIPTION,
+            )
+            repo.set_value(
+                APP_DIFFERENCE_HEIGHT_MODE_KEY,
+                app_difference_height_mode,
+                APP_DIFFERENCE_HEIGHT_MODE_DESCRIPTION,
+            )
             return self.get_admin_config()
         finally:
             db.close()

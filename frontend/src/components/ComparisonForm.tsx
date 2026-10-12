@@ -2,26 +2,12 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { Play, Figma, Globe, Settings, Clock, Sparkles, Palette, Ruler, Type, ChevronDown, ChevronUp, Zap, Info, GitCompareArrows, Smartphone, Monitor, Camera, RefreshCw, Apple, CheckCircle2, Upload, KeyRound, Download, Copy } from 'lucide-react'
 import { toast } from 'react-toastify'
 import axios from 'axios'
+import { trackEvent } from '../analytics/googleAnalytics'
 import FigmaOAuth from './FigmaOAuth'
+import PrivateLoginConfiguration, { buildAutoLoginScript } from './PrivateLoginConfiguration'
 import { useAuth } from '../context/AuthContext'
-
-interface CachedFormData {
-  figmaUrl: string
-  figmaToken: string
-  figmaNodeId?: string
-  websiteUrl: string
-  implementationTarget?: ImplementationTarget
-  implementationSource?: 'website_url' | 'website_upload' | 'app_capture' | 'app_upload'
-  viewportWidth: string
-  viewportHeight: string
-  comparisonMode: string
-  screenshotMode?: 'fullpage' | 'component'
-  componentSelector?: string
-  loginScript?: string
-  uploadedFigmaStatusBarHeight?: string
-  cropFigmaStatusBar?: boolean
-  figmaStatusBarHeight?: string
-}
+import { EMPTY_AUTO_LOGIN_VALUES, type AutoLoginValues, type CachedFormData, type GoogleBrowserProfile, type PrivateLoginMode, type PrivateLoginType } from '../types/comparisonForm'
+import { loadStoredGoogleCredentials, loadStoredPrivateLogin, normalizeTargetOrigin, saveStoredGoogleCredentials } from '../utils/privateLoginStorage'
 
 interface ComparisonFormProps {
   onComparisonStart: (result: { jobId: string; status: string }, formData: CachedFormData) => void
@@ -34,12 +20,13 @@ interface ComparisonFormDefaults {
   default_implementation_target: ImplementationTarget
   show_crop_screenshot_controls: boolean
   show_crop_figma_status_bar_control: boolean
+  default_select_all_crop_controls: boolean
+  show_continue_with_google: boolean
 }
 
 const COMPONENT_SELECTOR_SUGGESTION_KEY = 'pixel_perfect_component_selector_suggestion'
 const LAST_FIGMA_TOKEN_KEY = 'pixel_perfect_last_figma_token'
 const LAST_LOGIN_SCRIPT_KEY = 'pixel_perfect_last_login_script'
-const LAST_LOGIN_ENABLED_KEY = 'pixel_perfect_last_login_enabled'
 const LAST_COMPONENT_SELECTOR_KEY = 'pixel_perfect_last_component_selector'
 const WEBSITE_URL_HISTORY_KEY = 'pixel_perfect_website_url_history'
 const APP_IDENTIFIER_HISTORY_KEY = 'pixel_perfect_app_identifier_history'
@@ -64,6 +51,7 @@ type AppInputMode = 'capture' | 'upload'
 type AppPlatform = 'android' | 'ios'
 type AppCaptureSource = 'local' | 'system'
 type AppSource = 'upload' | 'installed'
+type AppNavigationMode = 'manual' | 'assisted'
 
 type UploadedImageAsset = {
   file_id: string
@@ -82,6 +70,8 @@ interface AppDevice {
   height?: number
   density?: number
   densityDpi?: number
+  statusBarHeight?: number | null
+  bottomBarHeight?: number | null
   state?: string
 }
 
@@ -105,6 +95,12 @@ interface UploadedAsset {
   upload_path: string
   relative_path: string
   file_type: string
+}
+
+interface ScrollCaptureResult {
+  asset: UploadedAsset
+  truncated: boolean
+  capturedFrames: number | null
 }
 
 interface SystemAndroidSession {
@@ -404,6 +400,13 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   const [useOAuth, setUseOAuth] = useState(true)
   const [enableLogin, setEnableLogin] = useState(false)
   const [loginScript, setLoginScript] = useState(getStoredLoginScript())
+  const [privateLoginType, setPrivateLoginType] = useState<PrivateLoginType>(cachedData?.privateLoginType || 'normal')
+  const [privateLoginMode, setPrivateLoginMode] = useState<PrivateLoginMode>(cachedData?.privateLoginMode || 'auto')
+  const [autoLoginValues, setAutoLoginValues] = useState<AutoLoginValues>(cachedData?.autoLoginValues || { ...EMPTY_AUTO_LOGIN_VALUES })
+  const [googleEmail, setGoogleEmail] = useState(cachedData?.googleEmail || '')
+  const [googlePassword, setGooglePassword] = useState(cachedData?.googlePassword || '')
+  const [googleProfile, setGoogleProfile] = useState<GoogleBrowserProfile | null>(null)
+  const [googleSetupRequest, setGoogleSetupRequest] = useState(0)
   const [screenshotMode, setScreenshotMode] = useState<'fullpage' | 'component'>(cachedData?.screenshotMode || 'fullpage')
   const [componentSelector, setComponentSelector] = useState(cachedData?.componentSelector || getStoredComponentSelector())
   const [websiteUrlHistory] = useState<string[]>(getStoredWebsiteUrlHistory())
@@ -434,6 +437,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   const [appPlatform, setAppPlatform] = useState<AppPlatform>('android')
   const [appCaptureSource, setAppCaptureSource] = useState<AppCaptureSource>('local')
   const [appSource, setAppSource] = useState<AppSource>('upload')
+  const [appNavigationMode, setAppNavigationMode] = useState<AppNavigationMode>('manual')
   const [appDevices, setAppDevices] = useState<AppDevice[]>([])
   const [selectedAppDevice, setSelectedAppDevice] = useState('')
   const [systemDevicePreset, setSystemDevicePreset] = useState('android-375')
@@ -448,11 +452,19 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   const [uploadedFigmaStatusBarHeight, setUploadedFigmaStatusBarHeight] = useState(cachedData?.uploadedFigmaStatusBarHeight || '44')
   const [cropFigmaStatusBar, setCropFigmaStatusBar] = useState(Boolean(cachedData?.cropFigmaStatusBar))
   const [figmaStatusBarHeight, setFigmaStatusBarHeight] = useState(cachedData?.figmaStatusBarHeight || '44')
+  const [cropFigmaBottomBar, setCropFigmaBottomBar] = useState(Boolean(cachedData?.cropFigmaBottomBar))
+  const [figmaBottomBarHeight, setFigmaBottomBarHeight] = useState(cachedData?.figmaBottomBarHeight || '34')
   const [excludeTopSystemBar, setExcludeTopSystemBar] = useState(false)
   const [excludeBottomSystemBar, setExcludeBottomSystemBar] = useState(false)
+  const [statusBarAuto, setStatusBarAuto] = useState(false)
+  const [bottomBarAuto, setBottomBarAuto] = useState(false)
+  const [detectedStatusBarHeight, setDetectedStatusBarHeight] = useState<number | null>(null)
+  const [detectedBottomBarHeight, setDetectedBottomBarHeight] = useState<number | null>(null)
   const [showCropScreenshotControls, setShowCropScreenshotControls] = useState(false)
+  const [showContinueWithGoogle, setShowContinueWithGoogle] = useState(true)
   const [showCropFigmaStatusBarControl, setShowCropFigmaStatusBarControl] = useState(false)
   const [appActionLoading, setAppActionLoading] = useState(false)
+  const [appCaptureLoading, setAppCaptureLoading] = useState(false)
   const [appScrollCaptureLoading, setAppScrollCaptureLoading] = useState(false)
   const [localDaemonReady, setLocalDaemonReady] = useState(false)
   const [localDaemonUrl, setLocalDaemonUrl] = useState('')
@@ -495,6 +507,8 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   const isFreePlanUser = Boolean(user && user.role !== 'admin' && comparisonLimit <= 5)
   const isLocalAppCaptureSource = appCaptureSource === 'local'
   const isSystemAppCaptureSource = appCaptureSource === 'system'
+  const selectedAppDeviceDetails = appDevices.find((device) => device.id === selectedAppDevice)
+  const canUseAutoStatusBar = appInputMode === 'capture' && isLocalAppCaptureSource && appPlatform === 'android'
   const parsedUploadedFigmaStatusBarHeight = Number(uploadedFigmaStatusBarHeight)
   const activeUploadedFigmaStatusBarHeight = Number.isFinite(parsedUploadedFigmaStatusBarHeight)
     ? Math.max(0, Math.min(200, parsedUploadedFigmaStatusBarHeight))
@@ -503,6 +517,10 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
   const activeFigmaStatusBarHeight = Number.isFinite(parsedFigmaStatusBarHeight)
     ? Math.max(0, Math.min(200, parsedFigmaStatusBarHeight))
     : 44
+  const parsedFigmaBottomBarHeight = Number(figmaBottomBarHeight)
+  const activeFigmaBottomBarHeight = Number.isFinite(parsedFigmaBottomBarHeight)
+    ? Math.max(0, Math.min(200, parsedFigmaBottomBarHeight))
+    : 34
 
   const getLocalDaemonUrls = () => Array.from(new Set([localDaemonUrl, ...getLocalDaemonCandidates()].filter(Boolean)))
 
@@ -728,15 +746,18 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
     const file = new File([blob], filename, { type: 'image/png' })
     const formData = new FormData()
     formData.append('file', file)
-    const res = await axios.post('/api/v1/upload/image', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
+    const response = await fetch('/api/v1/upload/image', {
+      method: 'POST',
+      body: formData,
     })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(data.detail || `Screenshot upload failed with HTTP ${response.status}`)
     return {
-      file_id: res.data.file_id,
-      filename: res.data.filename,
-      upload_path: res.data.upload_path,
-      relative_path: res.data.relative_path,
-      file_type: res.data.file_type,
+      file_id: data.file_id,
+      filename: data.filename,
+      upload_path: data.upload_path,
+      relative_path: data.relative_path,
+      file_type: data.file_type,
     }
   }
 
@@ -758,23 +779,59 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
     return axios.post(`${daemonUrl}/launch`, payload)
   }
 
-  const captureViaLocalDaemon = async (): Promise<UploadedAsset> => {
+  const captureViaLocalDaemon = async (): Promise<{
+    asset: UploadedAsset
+    statusBarHeight: number | null
+    bottomBarHeight: number | null
+  }> => {
     const daemonUrl = await getActiveLocalDaemonUrl()
     const res = await axios.post(`${daemonUrl}/screenshot`, {
       platform: appPlatform,
       device_id: selectedAppDevice,
+      detect_system_bars: appPlatform === 'android',
     }, { responseType: 'blob', timeout: 60000 })
-    return uploadScreenshotBlob(res.data, `${appPlatform}-app-screenshot.png`)
+    const detectedStatusHeight = Number(res.headers['x-pixel-perfect-status-bar-height'])
+    const detectedBottomHeight = Number(res.headers['x-pixel-perfect-bottom-bar-height'])
+    return {
+      asset: await uploadScreenshotBlob(res.data, `${appPlatform}-app-screenshot.png`),
+      statusBarHeight: Number.isFinite(detectedStatusHeight) && detectedStatusHeight > 0 ? detectedStatusHeight : null,
+      bottomBarHeight: Number.isFinite(detectedBottomHeight) && detectedBottomHeight > 0 ? detectedBottomHeight : null,
+    }
   }
 
-  const captureScrollViaLocalDaemon = async (): Promise<UploadedAsset> => {
+  const createAutoCroppedAppImage = async (): Promise<UploadedAsset> => {
+    if (!appCapturedImage) {
+      throw new Error('Capture a Local Android screenshot first.')
+    }
+
+    const res = await axios.post('/api/v1/app/local/crop-system-bars', {
+      relative_path: appCapturedImage.relative_path || appCapturedImage.upload_path,
+      status_bar_height: statusBarAuto ? detectedStatusBarHeight : null,
+      bottom_bar_height: bottomBarAuto ? detectedBottomBarHeight : null,
+    })
+    return {
+      file_id: res.data.file_id,
+      filename: res.data.filename,
+      upload_path: res.data.upload_path,
+      relative_path: res.data.relative_path,
+      file_type: res.data.file_type,
+    }
+  }
+
+  const captureScrollViaLocalDaemon = async (): Promise<ScrollCaptureResult> => {
     const daemonUrl = await getActiveLocalDaemonUrl()
     const res = await axios.post(`${daemonUrl}/screenshot`, {
       platform: appPlatform,
       device_id: selectedAppDevice,
       mode: 'scroll',
     }, { responseType: 'blob', timeout: 300000 })
-    return uploadScreenshotBlob(res.data, `${appPlatform}-full-page-screenshot.png`)
+    const asset = await uploadScreenshotBlob(res.data, `${appPlatform}-full-page-screenshot.png`)
+    const parsedFrames = Number.parseInt(String(res.headers['x-pixel-perfect-captured-frames'] || ''), 10)
+    return {
+      asset,
+      truncated: res.headers['x-pixel-perfect-capture-truncated'] === 'true',
+      capturedFrames: Number.isFinite(parsedFrames) ? parsedFrames : null,
+    }
   }
 
   const loadSystemImages = async () => {
@@ -938,7 +995,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
     setAppActionLoading(true)
     try {
       if (source === 'local') {
-        const res = await axios.get(`${daemonUrl}/devices`, { params: { platform: appPlatform }, timeout: appPlatform === 'ios' ? 30000 : 10000 })
+        const res = await axios.get(`${daemonUrl}/devices`, { params: { platform: appPlatform }, timeout: appPlatform === 'ios' ? 30000 : 20000 })
         const devices = (res.data.devices || [])
           .filter((device: AppDevice) => device.platform === appPlatform)
           .sort((a: AppDevice, b: AppDevice) => appPlatform === 'ios' ? Number(b.state === 'Booted') - Number(a.state === 'Booted') : 0)
@@ -1060,10 +1117,18 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
       return
     }
     setAppActionLoading(true)
+    setAppCaptureLoading(true)
+    setDetectedStatusBarHeight(null)
+    setDetectedBottomBarHeight(null)
     try {
       let asset: UploadedAsset
       if (appCaptureSource === 'local') {
-        asset = await captureViaLocalDaemon()
+        const captured = await captureViaLocalDaemon()
+        asset = captured.asset
+        if (appPlatform === 'android') {
+          setDetectedStatusBarHeight(captured.statusBarHeight)
+          setDetectedBottomBarHeight(captured.bottomBarHeight)
+        }
       } else {
         if (!isSystemSessionReady) {
           toast.error('Start the system device first')
@@ -1087,6 +1152,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || 'Failed to capture screenshot')
     } finally {
+      setAppCaptureLoading(false)
       setAppActionLoading(false)
     }
   }
@@ -1097,11 +1163,20 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
       return
     }
     setAppActionLoading(true)
+    setAppCaptureLoading(true)
     setAppScrollCaptureLoading(true)
     try {
-      const asset = await captureScrollViaLocalDaemon()
-      setAppCapturedImage(asset)
-      toast.success('Full-page screenshot captured')
+      const capture = await captureScrollViaLocalDaemon()
+      if (appPlatform === 'android') {
+        setDetectedStatusBarHeight(selectedAppDeviceDetails?.statusBarHeight || null)
+        setDetectedBottomBarHeight(selectedAppDeviceDetails?.bottomBarHeight || null)
+      }
+      setAppCapturedImage(capture.asset)
+      if (capture.truncated) {
+        toast.warn(`More scrollable content was detected. The screenshot contains the first ${capture.capturedFrames || 30} frames only.`)
+      } else {
+        toast.success('Full-page screenshot captured')
+      }
     } catch (err: any) {
       let detail = err?.response?.data?.detail
       if (!detail && err?.response?.data instanceof Blob) {
@@ -1111,9 +1186,10 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
           detail = ''
         }
       }
-      toast.error(detail || 'Failed to capture full-page screenshot')
+      toast.error(detail || err?.message || 'Failed to capture full-page screenshot')
     } finally {
       setAppScrollCaptureLoading(false)
+      setAppCaptureLoading(false)
       setAppActionLoading(false)
     }
   }
@@ -1134,6 +1210,15 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
     setFigmaUploadHistory(getStoredFigmaUploadHistory())
   }, [])
 
+  useEffect(() => {
+    if (cachedData) return
+    const stored = loadStoredPrivateLogin(user?.id)
+    setPrivateLoginType(stored.selectedType)
+    setPrivateLoginMode(stored.selectedMode)
+    setAutoLoginValues(stored.auto)
+    setLoginScript(stored.script || getStoredLoginScript())
+  }, [cachedData, user?.id])
+
   // Restore cached data when it changes
   useEffect(() => {
     if (cachedData) {
@@ -1147,15 +1232,29 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
       setImplementationTarget(cachedData.implementationTarget || 'website')
       setScreenshotMode(cachedData.screenshotMode || 'fullpage')
       setComponentSelector(cachedData.componentSelector || getStoredComponentSelector())
-      const restoredLoginScript = (cachedData.loginScript || '').trim()
+      const storedPrivateLogin = loadStoredPrivateLogin(user?.id)
+      const storedGoogleCredentials = loadStoredGoogleCredentials(user?.id, cachedData.googleTargetOrigin || cachedData.websiteUrl)
+      const restoredLoginScript = (
+        cachedData.manualLoginScript
+        || (cachedData.privateLoginMode === 'script' ? cachedData.loginScript : '')
+        || storedPrivateLogin.script
+        || ''
+      ).trim()
       const fallbackScript = getStoredLoginScript().trim()
       const finalScript = restoredLoginScript || fallbackScript
       setLoginScript(finalScript)
-      setEnableLogin(false)
+      setPrivateLoginType(cachedData.privateLoginType || storedPrivateLogin.selectedType)
+      setPrivateLoginMode(cachedData.privateLoginMode || storedPrivateLogin.selectedMode)
+      setAutoLoginValues(cachedData.autoLoginValues || storedPrivateLogin.auto)
+      setGoogleEmail(cachedData.googleEmail || storedGoogleCredentials.email)
+      setGooglePassword(cachedData.googlePassword || storedGoogleCredentials.password)
+      setEnableLogin(Boolean(cachedData.privateLoginEnabled && cachedData.privateLoginType === 'google'))
       setCropFigmaStatusBar(Boolean(cachedData.cropFigmaStatusBar))
       setFigmaStatusBarHeight(cachedData.figmaStatusBarHeight || '44')
+      setCropFigmaBottomBar(Boolean(cachedData.cropFigmaBottomBar))
+      setFigmaBottomBarHeight(cachedData.figmaBottomBarHeight || '34')
     }
-  }, [cachedData])
+  }, [cachedData, user?.id])
 
   useEffect(() => {
     const loadFormDefaults = async () => {
@@ -1163,6 +1262,23 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
         const res = await axios.get<ComparisonFormDefaults>('/api/v1/comparison-form-defaults')
         setShowCropScreenshotControls(Boolean(res.data.show_crop_screenshot_controls))
         setShowCropFigmaStatusBarControl(Boolean(res.data.show_crop_figma_status_bar_control))
+        setShowContinueWithGoogle(res.data.show_continue_with_google !== false)
+        if (res.data.show_continue_with_google === false) {
+          setPrivateLoginType('normal')
+        }
+
+        if (
+          res.data.default_select_all_crop_controls
+          && res.data.show_crop_screenshot_controls
+          && res.data.show_crop_figma_status_bar_control
+        ) {
+          setCropFigmaStatusBar(true)
+          setCropFigmaBottomBar(true)
+          setStatusBarAuto(true)
+          setBottomBarAuto(true)
+          setExcludeTopSystemBar(false)
+          setExcludeBottomSystemBar(false)
+        }
 
         if (res.data.default_figma_source === 'link' || res.data.default_figma_source === 'upload') {
           setFigmaSource(res.data.default_figma_source)
@@ -1192,6 +1308,14 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
     setLocalDaemonDiagnostics(null)
     setSystemAndroidSession(null)
   }, [appPlatform, appCaptureSource])
+
+  useEffect(() => {
+    if (canUseAutoStatusBar) return
+    setStatusBarAuto(false)
+    setBottomBarAuto(false)
+    setDetectedStatusBarHeight(null)
+    setDetectedBottomBarHeight(null)
+  }, [canUseAutoStatusBar])
 
   useEffect(() => {
     if (appCaptureSource === 'system') {
@@ -1333,6 +1457,7 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    let effectiveLoginScript = ''
 
     if (isComparisonLocked) {
       toast.error('Your free comparisons are finished. Please buy more comparisons to continue.')
@@ -1355,9 +1480,48 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
           return
         }
       }
+      if (enableLogin && websiteSource === 'url' && privateLoginType === 'normal') {
+        if (privateLoginMode === 'auto') {
+          const requiredValues = [
+            autoLoginValues.username,
+            autoLoginValues.password,
+            autoLoginValues.usernameLocator,
+            autoLoginValues.passwordLocator,
+            autoLoginValues.submitLocator,
+          ]
+          if (requiredValues.some((value) => !value.trim())) {
+            toast.error('Fill the target credentials and all three required login locators.')
+            return
+          }
+          effectiveLoginScript = buildAutoLoginScript(autoLoginValues)
+        } else {
+          effectiveLoginScript = loginScript.trim()
+          if (!effectiveLoginScript) {
+            toast.error('Enter a login script before starting the comparison.')
+            return
+          }
+        }
+      } else if (enableLogin && websiteSource === 'url') {
+        if (!googleProfile || googleProfile.status !== 'ready') {
+          toast.error('Set up a ready Google session for this website before starting the comparison.')
+          return
+        }
+      }
     } else {
+      if (appInputMode === 'capture' && appCaptureLoading) {
+        toast.error('Capturing in progress. Wait for the capture to finish.')
+        return
+      }
       if (appInputMode === 'capture' && !appCapturedImage) {
         toast.error('Capture an app screenshot before starting comparison')
+        return
+      }
+      if (appInputMode === 'capture' && statusBarAuto && !detectedStatusBarHeight) {
+        toast.error('The Android status bar height was not detected. Capture the screenshot again.')
+        return
+      }
+      if (appInputMode === 'capture' && bottomBarAuto && !detectedBottomBarHeight) {
+        toast.error('The Android bottom bar height was not detected. Capture the screenshot again.')
         return
       }
       if (appInputMode === 'upload' && !uploadedAppImage) {
@@ -1380,14 +1544,27 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
       }
     }
 
-    if (implementationTarget === 'website' && cropFigmaStatusBar) {
-      toast.warn('Crop Figma only applies for app comparisons. Continuing without that.')
-    }
-
     setLoading(true)
     let requestFigmaToken = figmaToken.trim()
 
     try {
+      let effectiveGoogleProfileId: string | null = null
+      if (implementationTarget === 'website' && websiteSource === 'url' && enableLogin && privateLoginType === 'google') {
+        const prepareResponse = await axios.post(`/api/v1/google-profiles/${googleProfile!.id}/prepare`, {
+          target_url: websiteUrl,
+          ...(googleEmail.trim() && googlePassword
+            ? { credentials: { email: googleEmail.trim(), password: googlePassword } }
+            : {}),
+        })
+        if (prepareResponse.data.action_required || !prepareResponse.data.ready) {
+          toast.info(prepareResponse.data.message || 'The Google session needs attention. Continue setup to refresh it.')
+          setGoogleSetupRequest((current) => current + 1)
+          return
+        }
+        effectiveGoogleProfileId = googleProfile!.id
+        if (user?.id) saveStoredGoogleCredentials(user.id, websiteUrl, googleEmail, googlePassword)
+      }
+
       let figmaInput: any
       let activeFigmaToken = figmaToken.trim()
 
@@ -1439,9 +1616,20 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
         }
       }
 
+      let autoCroppedAppImage: UploadedAsset | null = null
+      if (
+        implementationTarget === 'app'
+        && appInputMode === 'capture'
+        && (statusBarAuto || bottomBarAuto)
+      ) {
+        autoCroppedAppImage = await createAutoCroppedAppImage()
+      }
+
       let websiteInput: any
       if (implementationTarget === 'app') {
-        const appImage = appInputMode === 'upload' ? uploadedAppImage : appCapturedImage
+        const appImage = appInputMode === 'upload'
+          ? uploadedAppImage
+          : ((statusBarAuto || bottomBarAuto) ? autoCroppedAppImage : appCapturedImage)
         websiteInput = {
           type: 'file',
           value: appImage?.relative_path || appImage?.upload_path,
@@ -1490,17 +1678,28 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
           app_normalization: implementationTarget === 'app' ? {
             platform: appPlatform,
             uploaded_figma_status_bar_height: activeUploadedFigmaStatusBarHeight,
-            exclude_top_system_bar: excludeTopSystemBar,
-            exclude_bottom_system_bar: excludeBottomSystemBar,
+            exclude_top_system_bar: appInputMode === 'upload' && excludeTopSystemBar,
+            exclude_bottom_system_bar: appInputMode === 'upload' && excludeBottomSystemBar,
           } : null,
-          figma_normalization: implementationTarget === 'app' && cropFigmaStatusBar ? {
-            crop_status_bar: true,
+          figma_normalization: implementationTarget === 'app' && (cropFigmaStatusBar || cropFigmaBottomBar) ? {
+            crop_status_bar: cropFigmaStatusBar,
             status_bar_height: activeFigmaStatusBarHeight,
+            crop_bottom_bar: cropFigmaBottomBar,
+            bottom_bar_height: activeFigmaBottomBarHeight,
           } : null,
-          login_script: implementationTarget === 'website' && enableLogin ? loginScript : null,
+          login_script: implementationTarget === 'website' && websiteSource === 'url' && enableLogin && privateLoginType === 'normal' ? effectiveLoginScript : null,
+          google_profile_id: effectiveGoogleProfileId,
           screenshot_mode: implementationTarget === 'app' ? 'fullpage' : screenshotMode,
           component_selector: implementationTarget === 'website' && screenshotMode === 'component' ? componentSelector.trim() : null,
         },
+      })
+
+      trackEvent('comparison_start', {
+        implementation_target: implementationTarget,
+        implementation_source: implementationTarget === 'app'
+          ? (appInputMode === 'upload' ? 'app_upload' : 'app_capture')
+          : (websiteSource === 'upload' ? 'website_upload' : 'website_url'),
+        reference_source: figmaSource === 'link' ? 'figma_link' : 'image_upload',
       })
 
       if (figmaSource === 'link') {
@@ -1523,9 +1722,6 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
         }
       }
       try {
-        const scriptToPersist = loginScript.trim()
-        localStorage.setItem(LAST_LOGIN_SCRIPT_KEY, scriptToPersist)
-        localStorage.setItem(LAST_LOGIN_ENABLED_KEY, enableLogin ? '1' : '0')
         localStorage.setItem(LAST_COMPONENT_SELECTOR_KEY, componentSelector.trim())
       } catch {
         // Ignore storage errors silently.
@@ -1562,10 +1758,21 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
           comparisonMode,
           screenshotMode: implementationTarget === 'app' ? 'fullpage' : screenshotMode,
           componentSelector: implementationTarget === 'website' && screenshotMode === 'component' ? componentSelector.trim() : '',
-          loginScript: implementationTarget === 'website' && enableLogin ? loginScript.trim() : '',
+          loginScript: implementationTarget === 'website' && websiteSource === 'url' && enableLogin && privateLoginType === 'normal' ? effectiveLoginScript : '',
+          manualLoginScript: loginScript,
+          privateLoginEnabled: implementationTarget === 'website' && websiteSource === 'url' && enableLogin,
+          privateLoginType,
+          privateLoginMode,
+          autoLoginValues: { ...autoLoginValues },
+          googleProfileId: effectiveGoogleProfileId || undefined,
+          googleTargetOrigin: normalizeTargetOrigin(websiteUrl),
+          googleEmail: privateLoginType === 'google' ? googleEmail.trim() : undefined,
+          googlePassword: privateLoginType === 'google' ? googlePassword : undefined,
           uploadedFigmaStatusBarHeight,
           cropFigmaStatusBar,
           figmaStatusBarHeight,
+          cropFigmaBottomBar,
+          figmaBottomBarHeight,
         }
       )
 
@@ -1981,27 +2188,24 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                   </div>
                 )}
 
-                {showCropFigmaStatusBarControl && (figmaSource === 'link' || Boolean(uploadedImage)) && (
+                {showCropFigmaStatusBarControl && implementationTarget === 'app' && (figmaSource === 'link' || Boolean(uploadedImage)) && (
                   <div className="rounded-xl border border-fuchsia-100 bg-fuchsia-50/70 p-2.5">
                     <div className="mb-2 flex items-center justify-between gap-2">
-                      <p className="text-sm font-bold text-gray-900">Crop Figma status bar</p>
+                      <p className="text-sm font-bold text-gray-900">Crop Figma bars</p>
                       <p className="text-[11px] font-medium text-fuchsia-700">App only</p>
                     </div>
-                    <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-fuchsia-100 bg-white px-2.5 py-2 shadow-sm transition hover:border-fuchsia-200">
-                      <input
-                        type="checkbox"
-                        checked={cropFigmaStatusBar}
-                        onChange={(e) => setCropFigmaStatusBar(e.target.checked)}
-                        className="h-4 w-4 rounded border-gray-300 text-fuchsia-700 focus:ring-fuchsia-500"
-                      />
-                      <span className="text-sm font-semibold text-gray-900">Crop status bar from Figma</span>
-                    </label>
-                    {cropFigmaStatusBar && (
-                      <div className="mt-2 flex items-center gap-3 rounded-xl border border-fuchsia-100 bg-white p-2.5">
-                        <label className="min-w-0 flex-1 text-xs font-regular text-gray-900">
-                          Figma status bar height
-                        </label>
-                        <div className="flex min-w-0 flex-[1.4] items-center gap-2 rounded-lg border-2 border-gray-200 bg-white px-2.5 py-1.5 focus-within:border-fuchsia-500">
+                    <div className="flex items-center gap-3 rounded-lg border border-fuchsia-100 bg-white px-2.5 py-2 shadow-sm transition hover:border-fuchsia-200">
+                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={cropFigmaStatusBar}
+                          onChange={(e) => setCropFigmaStatusBar(e.target.checked)}
+                          className="h-4 w-4 shrink-0 rounded border-gray-300 text-fuchsia-700 focus:ring-fuchsia-500"
+                        />
+                        <span className="text-sm font-semibold text-gray-900">Crop status bar from Figma</span>
+                      </label>
+                      {cropFigmaStatusBar && (
+                        <div className="flex w-28 shrink-0 items-center gap-2 rounded-lg border-2 border-gray-200 bg-white px-2.5 py-1.5 focus-within:border-fuchsia-500">
                           <input
                             type="number"
                             min="0"
@@ -2012,11 +2216,32 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                           />
                           <span className="shrink-0 text-xs font-semibold text-gray-500">px</span>
                         </div>
-                      </div>
-                    )}
-                    <p className="mt-2 text-xs text-gray-500">
-                      This crop is applied only when comparing against an app screenshot.
-                    </p>
+                      )}
+                    </div>
+                    <div className="mt-2 flex items-center gap-3 rounded-lg border border-fuchsia-100 bg-white px-2.5 py-2 shadow-sm transition hover:border-fuchsia-200">
+                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={cropFigmaBottomBar}
+                          onChange={(e) => setCropFigmaBottomBar(e.target.checked)}
+                          className="h-4 w-4 shrink-0 rounded border-gray-300 text-fuchsia-700 focus:ring-fuchsia-500"
+                        />
+                        <span className="text-sm font-semibold text-gray-900">Crop bottom bar from Figma</span>
+                      </label>
+                      {cropFigmaBottomBar && (
+                        <div className="flex w-28 shrink-0 items-center gap-2 rounded-lg border-2 border-gray-200 bg-white px-2.5 py-1.5 focus-within:border-fuchsia-500">
+                          <input
+                            type="number"
+                            min="0"
+                            max="200"
+                            value={figmaBottomBarHeight}
+                            onChange={(e) => setFigmaBottomBarHeight(e.target.value)}
+                            className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-gray-800 outline-none"
+                          />
+                          <span className="shrink-0 text-xs font-semibold text-gray-500">px</span>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -2129,96 +2354,87 @@ export default function ComparisonForm({ onComparisonStart, cachedData, onShowHi
                     </div>
 
 
-                    {/* Screenshot Mode */}
-                    <div className="space-y-3">
-                      <p className="text-sm font-medium text-gray-700">Screenshot Mode</p>
-                      <div className="flex flex-col sm:flex-row gap-4">
-                        <label className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="screenshotMode"
-                            value="fullpage"
-                            checked={screenshotMode === 'fullpage'}
-                            onChange={() => setScreenshotMode('fullpage')}
-                            className="text-emerald-600 focus:ring-emerald-500"
-                          />
-                          <span className="text-sm text-gray-700">Full Page</span>
-                        </label>
-                        <label className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="screenshotMode"
-                            value="component"
-                            checked={screenshotMode === 'component'}
-                            onChange={() => setScreenshotMode('component')}
-                            className="text-emerald-600 focus:ring-emerald-500"
-                          />
-                          <span className="text-sm text-gray-700">Component Based</span>
-                        </label>
+                    {/* Capture Settings */}
+                    <div className="overflow-hidden rounded-2xl border-2 border-emerald-100 bg-emerald-50/30">
+                      <div className="space-y-3 p-3">
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="flex items-center gap-2.5">
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700">
+                              <Camera size={16} />
+                            </div>
+                            <div>
+                              <p className="text-sm font-semibold text-gray-800">Screenshot mode</p>
+                              <p className="text-[11px] text-gray-500">Choose capture mode</p>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 rounded-xl border border-emerald-100 bg-white p-1 shadow-sm">
+                            <button type="button" aria-pressed={screenshotMode === 'fullpage'} onClick={() => setScreenshotMode('fullpage')} className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${screenshotMode === 'fullpage' ? 'bg-emerald-600 text-white shadow-sm' : 'text-gray-600 hover:bg-emerald-50'}`}>
+                              <Monitor size={13} /> Full page
+                            </button>
+                            <button type="button" aria-pressed={screenshotMode === 'component'} onClick={() => setScreenshotMode('component')} className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${screenshotMode === 'component' ? 'bg-emerald-600 text-white shadow-sm' : 'text-gray-600 hover:bg-emerald-50'}`}>
+                              <Ruler size={13} /> Component
+                            </button>
+                          </div>
+                        </div>
+
+                        {screenshotMode === 'component' && (
+                          <div className="rounded-xl border border-emerald-100 bg-white p-2.5">
+                            <textarea
+                              value={componentSelector}
+                              onChange={(e) => setComponentSelector(e.target.value)}
+                              placeholder="#hero-section, main, [aria-label='Content']"
+                              rows={2}
+                              className="w-full rounded-lg border-2 border-gray-200 bg-gray-50 px-3 py-2 font-mono text-xs text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-100"
+                              required
+                            />
+                            <p className="mt-1.5 text-[11px] text-gray-500">Enter an ID, class, element, or aria-label selector.</p>
+                          </div>
+                        )}
                       </div>
 
-                      {screenshotMode === 'component' && (
-                        <div className="pl-4 border-l-2 border-emerald-200">
-                          <textarea
-                            value={componentSelector}
-                            onChange={(e) => setComponentSelector(e.target.value)}
-                            placeholder={`Example Locator or selector:
-#hero-section| body | flex items-start justify-between gap-4
-`}
-                            rows={2}
-                            className="w-full px-4 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-100 transition-all outline-none text-gray-900 placeholder-gray-400 text-xs font-mono"
-                            required={screenshotMode === 'component'}
-                          />
+                      <div className="border-t border-emerald-100 bg-white/70">
+                        <label className="group flex cursor-pointer items-center justify-between gap-3 p-3 transition hover:bg-emerald-50/70">
+                          <div className="flex items-center gap-2.5">
+                            <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition ${enableLogin ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-500'}`}>
+                              <KeyRound size={16} />
+                            </div>
+                            <div>
+                              <p className="text-sm font-semibold text-gray-800">Private page login</p>
+                              <p className="text-[11px] text-gray-500">Authenticate before capturing protected pages</p>
+                            </div>
+                          </div>
+                          <div className="relative shrink-0">
+                            <input type="checkbox" checked={enableLogin} onChange={(e) => setEnableLogin(e.target.checked)} className="peer sr-only" />
+                            <div className="h-6 w-11 rounded-full bg-gray-200 transition peer-checked:bg-emerald-500 peer-focus-visible:ring-4 peer-focus-visible:ring-emerald-100"></div>
+                            <div className="absolute left-1 top-1 h-4 w-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5"></div>
+                          </div>
+                        </label>
 
-                          <p className="text-xs text-gray-500 mt-2">
-                            Use Selectors for the particular compnent like id , class , aria-label and etc
-                          </p>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Private Login Section */}
-                    <div className="space-y-3">
-                      <label className="inline-flex items-center gap-3 cursor-pointer group">
-                        <span className="text-sm font-medium text-gray-700 group-hover:text-gray-900">
-                          Add private facing login
-                        </span>
-                        <div className="relative">
-                          <input
-                            type="checkbox"
-                            checked={enableLogin}
-                            onChange={(e) => setEnableLogin(e.target.checked)}
-                            className="sr-only peer"
-                          />
-                          <div className="w-10 h-6 bg-gray-200 rounded-full peer-checked:bg-emerald-500 transition-colors"></div>
-                          <div className="absolute left-1 top-1 w-4 h-4 bg-white rounded-full shadow peer-checked:translate-x-4 transition-transform"></div>
-                        </div>
-                      </label>
-
-                      {enableLogin && (
-                        <div className="pl-4 border-l-2 border-emerald-200">
-                          <label className="text-xs font-medium text-gray-700 mb-2 block">
-                            Login Script
-                          </label>
-                          <textarea
-                            value={loginScript}
-                            onChange={(e) => setLoginScript(e.target.value)}
-                            placeholder={`await page.getByRole('textbox', { name: 'Email' }).click();
-await page.getByRole('textbox', { name: 'Email' }).fill('test@gmail.com');
-await page.getByRole('textbox', { name: 'Password' }).click();
-await page.getByRole('textbox', { name: 'Password' }).fill('yourPasswordHere');
-await page.getByRole('button', { name: 'Sign in' }).click();
-await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout: 30000 });
-`}
-                            rows={5}
-                            className="w-full px-4 py-3 bg-gray-50 border-2 border-gray-200 rounded-xl focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-100 transition-all outline-none text-gray-900 placeholder-gray-400 text-xxs font-mono"
-                            required
-                          />
-                          <p className="text-xs text-gray-500 mt-2">
-                            INSTRUCTION:Download Playwright CRX web extension then record to get the automatic JS code.
-                          </p>
-                        </div>
-                      )}
+                        {enableLogin && (
+                          <div className="border-t border-emerald-100 p-3">
+                            <PrivateLoginConfiguration
+                              websiteUrl={websiteUrl}
+                              userId={user?.id}
+                              loginType={privateLoginType}
+                              onLoginTypeChange={setPrivateLoginType}
+                              showGoogleLogin={showContinueWithGoogle}
+                              mode={privateLoginMode}
+                              onModeChange={setPrivateLoginMode}
+                              script={loginScript}
+                              onScriptChange={setLoginScript}
+                              autoValues={autoLoginValues}
+                              onAutoValuesChange={setAutoLoginValues}
+                              googleEmail={googleEmail}
+                              googlePassword={googlePassword}
+                              googleProfile={googleProfile}
+                              googleSetupRequest={googleSetupRequest}
+                              onGoogleEmailChange={setGoogleEmail}
+                              onGooglePasswordChange={setGooglePassword}
+                              onGoogleProfileChange={setGoogleProfile}
+                            />
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     
@@ -2427,10 +2643,18 @@ await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout
                         </div>
 
                         {localDaemonUrl && (
-                          <div className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-[11px] text-gray-600">
-                            <div className="font-semibold text-gray-700">Helper: {localDaemonUrl}</div>
-                            {localDaemonDiagnostics?.adb?.command && (
-                              <div className="mt-1 break-all">ADB: {localDaemonDiagnostics.adb.command}</div>
+                          <div className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-[11px] text-gray-600 sm:flex sm:items-start sm:justify-between sm:gap-4">
+                            <div className="min-w-0">
+                              <div className="font-semibold text-gray-700">Helper: {localDaemonUrl}</div>
+                              {localDaemonDiagnostics?.adb?.command && (
+                                <div className="mt-1 break-all">ADB: {localDaemonDiagnostics.adb.command}</div>
+                              )}
+                            </div>
+                            {localDaemonReady && appPlatform === 'android' && (
+                              <div className="mt-2 shrink-0 space-y-1 border-t border-gray-100 pt-2 font-semibold text-gray-700 sm:mt-0 sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0">
+                                <div>Status bar: {selectedAppDeviceDetails?.statusBarHeight ? `${selectedAppDeviceDetails.statusBarHeight} px` : 'Not detected'}</div>
+                                <div>Bottom bar: {selectedAppDeviceDetails?.bottomBarHeight ? `${selectedAppDeviceDetails.bottomBarHeight} px` : 'Not detected'}</div>
+                              </div>
                             )}
                             {localDaemonDiagnostics?.adb?.devicesOutput && !appDevices.length && (
                               <pre className="mt-2 max-h-24 overflow-auto whitespace-pre-wrap rounded bg-gray-50 p-2 font-mono text-[10px] text-gray-600">{localDaemonDiagnostics.adb.devicesOutput}</pre>
@@ -2542,122 +2766,182 @@ await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout
 
                     {isLocalAppCaptureSource && localDaemonReady && (
                       <>
-                        <div className="relative space-y-4 rounded-2xl border border-gray-200 bg-white p-3 pt-5 shadow-sm shadow-gray-100">
-                          <span className="absolute -top-2 left-1/2 -translate-x-1/2 rounded-full border border-gray-200 bg-white px-3 text-xs font-semibold text-gray-700 shadow-sm">App Source</span>
-                          <div className="grid grid-cols-2 gap-2">
+                        <div className="relative space-y-3 rounded-2xl border border-gray-200 bg-white p-3 pt-3 shadow-sm shadow-gray-100">
+                          <span className="absolute -top-2 left-1/2 -translate-x-1/2 rounded-full border border-gray-200 bg-white px-3 text-xs font-semibold text-gray-700 shadow-sm">Navigation</span>
+                          <div className="grid grid-cols-2 gap-1 rounded-xl border border-gray-200 bg-gray-50 p-1">
                             <button
                               type="button"
-                              onClick={() => setAppSource('upload')}
-                              className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left transition-all ${appSource === 'upload' ? 'border-emerald-500 bg-emerald-50 text-emerald-800 shadow-sm shadow-emerald-100 ring-1 ring-emerald-100' : 'border-gray-200 bg-white text-gray-700 hover:border-emerald-200 hover:bg-emerald-50'}`}
+                              onClick={() => setAppNavigationMode('manual')}
+                              className={`rounded-lg px-3 py-2 text-xs font-semibold transition-all ${appNavigationMode === 'manual' ? 'bg-white text-emerald-800 shadow-sm ring-1 ring-emerald-200' : 'text-gray-500 hover:bg-white hover:text-emerald-700'}`}
                             >
-                              <Upload className="h-4 w-4 shrink-0" />
-                              <span>
-                                <span className="block text-sm font-bold leading-tight">Upload Build</span>
-                                <span className={`block text-[11px] leading-tight ${appSource === 'upload' ? 'text-emerald-700' : 'text-gray-500'}`}>Install APK or app</span>
-                              </span>
+                              Manual Navigation
                             </button>
                             <button
                               type="button"
-                              onClick={() => setAppSource('installed')}
-                              className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left transition-all ${appSource === 'installed' ? 'border-emerald-500 bg-emerald-50 text-emerald-800 shadow-sm shadow-emerald-100 ring-1 ring-emerald-100' : 'border-gray-200 bg-white text-gray-700 hover:border-emerald-200 hover:bg-emerald-50'}`}
+                              onClick={() => setAppNavigationMode('assisted')}
+                              className={`rounded-lg px-3 py-2 text-xs font-semibold transition-all ${appNavigationMode === 'assisted' ? 'bg-white text-emerald-800 shadow-sm ring-1 ring-emerald-200' : 'text-gray-500 hover:bg-white hover:text-emerald-700'}`}
                             >
-                              <CheckCircle2 className="h-4 w-4 shrink-0" />
-                              <span>
-                                <span className="block text-sm font-bold leading-tight">Already Installed</span>
-                                <span className={`block text-[11px] leading-tight ${appSource === 'installed' ? 'text-emerald-700' : 'text-gray-500'}`}>Use an app on device</span>
-                              </span>
+                              Assisted Setup
                             </button>
                           </div>
 
-                    {appSource === 'upload' && (
-                      <div className="rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50 p-4 text-center">
-                        <button
-                          type="button"
-                          onClick={() => appBuildInputRef.current?.click()}
-                          className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-white px-4 py-2 text-sm font-semibold text-gray-800 hover:bg-emerald-100"
-                        >
-                          Choose {appPlatform === 'android' ? 'APK' : 'Simulator .app ZIP'}
-                        </button>
-                        <p className="mt-2 text-xs text-gray-600">{appBuildFile ? appBuildFile.name : 'No build selected'}</p>
-                        <button
-                          type="button"
-                          onClick={installAppBuild}
-                          disabled={appActionLoading || !appBuildFile || !selectedAppDevice}
-                          className="mt-3 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
-                        >
-                          Install Build
-                        </button>
-                      </div>
-                    )}
+                          {appNavigationMode === 'manual' ? (
+                            <div className="space-y-3">
+                              <div className="flex items-start gap-2 rounded-xl border border-blue-100 bg-blue-50 px-3 py-2.5 text-xs leading-5 text-blue-800">
+                                <Info className="mt-0.5 h-4 w-4 shrink-0" />
+                                <span>Open the app manually and navigate to the screen you want to compare, then capture a screenshot with the buttons below.</span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-3">
+                                <button
+                                  type="button"
+                                  onClick={captureAppScreenshot}
+                                  disabled={appActionLoading || !selectedAppDevice}
+                                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                                >
+                                  <Camera className="h-4 w-4" />
+                                  Capture Screenshot
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={captureAppScrollScreenshot}
+                                  disabled={appActionLoading || !selectedAppDevice}
+                                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
+                                >
+                                  <ChevronDown className="h-4 w-4" />
+                                  {appScrollCaptureLoading ? 'Capturing full page...' : 'Scroll Screenshot'}
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="grid grid-cols-2 gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setAppSource('upload')}
+                                    className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left transition-all ${appSource === 'upload' ? 'border-emerald-500 bg-emerald-50 text-emerald-800 shadow-sm shadow-emerald-100 ring-1 ring-emerald-100' : 'border-gray-200 bg-white text-gray-700 hover:border-emerald-200 hover:bg-emerald-50'}`}
+                                  >
+                                    <Upload className="h-4 w-4 shrink-0" />
+                                    <span>
+                                      <span className="block text-sm font-bold leading-tight">Upload Build</span>
+                                      <span className={`block text-[11px] leading-tight ${appSource === 'upload' ? 'text-emerald-700' : 'text-gray-500'}`}>Install APK or app</span>
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setAppSource('installed')}
+                                    className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left transition-all ${appSource === 'installed' ? 'border-emerald-500 bg-emerald-50 text-emerald-800 shadow-sm shadow-emerald-100 ring-1 ring-emerald-100' : 'border-gray-200 bg-white text-gray-700 hover:border-emerald-200 hover:bg-emerald-50'}`}
+                                  >
+                                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                                    <span>
+                                      <span className="block text-sm font-bold leading-tight">Already Installed</span>
+                                      <span className={`block text-[11px] leading-tight ${appSource === 'installed' ? 'text-emerald-700' : 'text-gray-500'}`}>Use an app on device</span>
+                                    </span>
+                                  </button>
+                              </div>
 
-                    <div>
-                      <label className="text-sm font-medium text-gray-700 mb-2 block">
-                        {appPlatform === 'android' ? 'Package Name' : 'Bundle ID'} {appSource === 'upload' ? <span className="px-2 py-0.5 bg-amber-100 text-amber-700 text-xs rounded-full">auto-filled after install when detectable</span> : ''}
-                      </label>
-                      <input
-                        type="text"
-                        list="app-identifier-history"
-                        value={appIdentifier}
-                        onChange={(e) => setAppIdentifier(e.target.value)}
-                        placeholder={appPlatform === 'android' ? 'com.example.app' : 'com.example.app'}
-                        className="w-full rounded-xl border-2 border-gray-200 bg-gray-50 px-4 py-3 text-sm outline-none transition-all focus:border-emerald-500 focus:bg-white"
-                      />
-                      {appIdentifierHistory.length > 0 && (
-                        <datalist id="app-identifier-history">
-                          {appIdentifierHistory.map((identifier) => (
-                            <option key={identifier} value={identifier} />
-                          ))}
-                        </datalist>
-                      )}
-                    </div>
+                              {appSource === 'upload' && (
+                                <div className="rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50 p-4 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => appBuildInputRef.current?.click()}
+                                    className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-white px-4 py-2 text-sm font-semibold text-gray-800 hover:bg-emerald-100"
+                                  >
+                                    Choose {appPlatform === 'android' ? 'APK' : 'Simulator .app ZIP'}
+                                  </button>
+                                  <p className="mt-2 text-xs text-gray-600">{appBuildFile ? appBuildFile.name : 'No build selected'}</p>
+                                  <button
+                                    type="button"
+                                    onClick={installAppBuild}
+                                    disabled={appActionLoading || !appBuildFile || !selectedAppDevice}
+                                    className="mt-3 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                                  >
+                                    Install Build
+                                  </button>
+                                </div>
+                              )}
 
-                    <div className="space-y-3">
-                      <button
-                        type="button"
-                        onClick={launchApp}
-                        disabled={appActionLoading || !selectedAppDevice}
-                        className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60"
-                      >
-                        <Play className="h-4 w-4" />
-                        Launch App
-                      </button>
-                      <div className="grid grid-cols-2 gap-3">
-                        <button
-                          type="button"
-                          onClick={captureAppScreenshot}
-                          disabled={appActionLoading || !selectedAppDevice}
-                          className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
-                        >
-                          <Camera className="h-4 w-4" />
-                          Capture Screenshot
-                        </button>
-                        <button
-                          type="button"
-                          onClick={captureAppScrollScreenshot}
-                          disabled={appActionLoading || !selectedAppDevice}
-                          className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
-                        >
-                          <ChevronDown className="h-4 w-4" />
-                          {appScrollCaptureLoading ? 'Capturing full page...' : 'Scroll Screenshot'}
-                        </button>
-                      </div>
-                    </div>
-                    {showCropScreenshotControls && appCapturedImage && getUploadedAssetUrl(appCapturedImage) && (
-                      <button
-                        type="button"
-                        onClick={() => setShowAppScreenshotPreview(true)}
-                        className="flex w-full items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-left shadow-sm transition hover:scale-[1.01] hover:shadow-md"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-gray-800">Captured Screenshot preview: {appCapturedImage.filename}</p>
-                        </div>
-                        <img
-                          src={getUploadedAssetUrl(appCapturedImage)}
-                          alt="Captured app screenshot preview"
-                          className="h-12 w-10 shrink-0 rounded-lg border border-emerald-200 bg-white object-cover object-top shadow-sm"
-                        />
-                      </button>
-                    )}
+                              <div>
+                                <label className="text-sm font-medium text-gray-700 mb-2 block">
+                                  {appPlatform === 'android' ? 'Package Name' : 'Bundle ID'} {appSource === 'upload' ? <span className="px-2 py-0.5 bg-amber-100 text-amber-700 text-xs rounded-full">auto-filled after install when detectable</span> : ''}
+                                </label>
+                                <input
+                                  type="text"
+                                  list="app-identifier-history"
+                                  value={appIdentifier}
+                                  onChange={(e) => setAppIdentifier(e.target.value)}
+                                  placeholder={appPlatform === 'android' ? 'com.example.app' : 'com.example.app'}
+                                  className="w-full rounded-xl border-2 border-gray-200 bg-gray-50 px-4 py-3 text-sm outline-none transition-all focus:border-emerald-500 focus:bg-white"
+                                />
+                                {appIdentifierHistory.length > 0 && (
+                                  <datalist id="app-identifier-history">
+                                    {appIdentifierHistory.map((identifier) => (
+                                      <option key={identifier} value={identifier} />
+                                    ))}
+                                  </datalist>
+                                )}
+                              </div>
+
+                              <div className="space-y-3">
+                                <button
+                                  type="button"
+                                  onClick={launchApp}
+                                  disabled={appActionLoading || !selectedAppDevice}
+                                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60"
+                                >
+                                  <Play className="h-4 w-4" />
+                                  Launch App
+                                </button>
+                                <div className="grid grid-cols-2 gap-3">
+                                  <button
+                                    type="button"
+                                    onClick={captureAppScreenshot}
+                                    disabled={appActionLoading || !selectedAppDevice}
+                                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                                  >
+                                    <Camera className="h-4 w-4" />
+                                    Capture Screenshot
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={captureAppScrollScreenshot}
+                                    disabled={appActionLoading || !selectedAppDevice}
+                                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
+                                  >
+                                    <ChevronDown className="h-4 w-4" />
+                                    {appScrollCaptureLoading ? 'Capturing full page...' : 'Scroll Screenshot'}
+                                  </button>
+                                </div>
+                              </div>
+                            </>
+                          )}
+                          {appScrollCaptureLoading && (
+                            <>
+                              <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800">
+                                <Info className="mt-0.5 h-4 w-4 shrink-0" />
+                                <span><span className="font-semibold">Hang on tight.</span> Scroll capture may take some time. Thanks for your patience.</span>
+                              </div>
+                              <div className="flex items-start gap-2 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-xs leading-5 text-gray-700">
+                                <Info className="mt-0.5 h-4 w-4 shrink-0" />
+                                <span>Scroll capture starts from the current position and scrolls down. Navigate to where you want the capture to start before clicking Scroll Screenshot.</span>
+                              </div>
+                            </>
+                          )}
+                          {showCropScreenshotControls && appCapturedImage && getUploadedAssetUrl(appCapturedImage) && (
+                            <button
+                              type="button"
+                              onClick={() => setShowAppScreenshotPreview(true)}
+                              className="flex w-full items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-left shadow-sm transition hover:scale-[1.01] hover:shadow-md"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-semibold text-gray-800">Captured Screenshot preview: {appCapturedImage.filename}</p>
+                              </div>
+                              <img
+                                src={getUploadedAssetUrl(appCapturedImage)}
+                                alt="Captured app screenshot preview"
+                                className="h-12 w-10 shrink-0 rounded-lg border border-emerald-200 bg-white object-cover object-top shadow-sm"
+                              />
+                            </button>
+                          )}
                         </div>
                       </>
                     )}
@@ -2885,43 +3169,36 @@ await page.goto('http://yourWebsite/dashboard', {waitUntil:'networkidle',timeout
                           <p className="text-[11px] font-medium text-emerald-700">After Start</p>
                         </div>
                         <div className="grid gap-1.5 sm:grid-cols-2">
-                          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-100 bg-white px-2.5 py-2 shadow-sm transition hover:border-emerald-200">
-                            <input
-                              type="checkbox"
-                              checked={excludeTopSystemBar}
-                              onChange={(e) => setExcludeTopSystemBar(e.target.checked)}
-                              className="h-4 w-4 rounded border-gray-300 text-emerald-700 focus:ring-emerald-500"
-                            />
-                            <span className="text-sm font-semibold text-gray-900">Status bar</span>
-                          </label>
-                          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-100 bg-white px-2.5 py-2 shadow-sm transition hover:border-emerald-200">
-                            <input
-                              type="checkbox"
-                              checked={excludeBottomSystemBar}
-                              onChange={(e) => setExcludeBottomSystemBar(e.target.checked)}
-                              className="h-4 w-4 rounded border-gray-300 text-emerald-700 focus:ring-emerald-500"
-                            />
-                            <span className="text-sm font-semibold text-gray-900">Bottom bar</span>
-                          </label>
-                        </div>
-                        {excludeTopSystemBar && (
-                          <div className="mt-2 flex items-center gap-3 rounded-xl border border-emerald-100 bg-white p-2.5">
-                            <label className="min-w-0 flex-1 text-xs font-regular text-gray-900">
-                              Uploaded Figma status bar height
-                            </label>
-                            <div className="flex min-w-0 flex-[1.4] items-center gap-2 rounded-lg border-2 border-gray-200 bg-white px-2.5 py-1.5 focus-within:border-emerald-500">
+                          {/* Manual capture crop controls are intentionally hidden. */}
+                          {canUseAutoStatusBar && (
+                            <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-100 bg-white px-2.5 py-2 shadow-sm transition hover:border-emerald-200">
                               <input
-                                type="number"
-                                min="0"
-                                max="200"
-                                value={uploadedFigmaStatusBarHeight}
-                                onChange={(e) => setUploadedFigmaStatusBarHeight(e.target.value)}
-                                className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-gray-800 outline-none"
+                                type="checkbox"
+                                checked={statusBarAuto}
+                                onChange={(e) => {
+                                  setStatusBarAuto(e.target.checked)
+                                  if (e.target.checked) setExcludeTopSystemBar(false)
+                                }}
+                                className="h-4 w-4 rounded border-gray-300 text-emerald-700 focus:ring-emerald-500"
                               />
-                              <span className="shrink-0 text-xs font-semibold text-gray-500">px</span>
-                            </div>
-                          </div>
-                        )}
+                              <span className="text-sm font-semibold text-gray-900">Status bar auto</span>
+                            </label>
+                          )}
+                          {canUseAutoStatusBar && (
+                            <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-100 bg-white px-2.5 py-2 shadow-sm transition hover:border-emerald-200">
+                              <input
+                                type="checkbox"
+                                checked={bottomBarAuto}
+                                onChange={(e) => {
+                                  setBottomBarAuto(e.target.checked)
+                                  if (e.target.checked) setExcludeBottomSystemBar(false)
+                                }}
+                                className="h-4 w-4 rounded border-gray-300 text-emerald-700 focus:ring-emerald-500"
+                              />
+                              <span className="text-sm font-semibold text-gray-900">Bottom bar auto</span>
+                            </label>
+                          )}
+                        </div>
                       </div>
                     )}
 

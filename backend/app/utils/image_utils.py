@@ -24,7 +24,7 @@ class ImageComparator:
         """
         self.threshold = threshold
     
-    def calculate_ssim(self, img1_path: str, img2_path: str) -> float:
+    def calculate_ssim(self, img1_path: str, img2_path: str, max_height: Optional[int] = None) -> float:
         """
         Calculate Structural Similarity Index (SSIM) between two images.
         
@@ -37,6 +37,10 @@ class ImageComparator:
         
         if img1 is None or img2 is None:
             raise ValueError("Could not load one or both images")
+
+        if max_height is not None:
+            img1 = img1[:max_height, :]
+            img2 = img2[:max_height, :]
         
         # Resize to same dimensions
         if img1.shape != img2.shape:
@@ -53,10 +57,14 @@ class ImageComparator:
         score, _ = ssim(gray1, gray2, full=True)
         return float(score)
     
-    def calculate_mse(self, img1_path: str, img2_path: str) -> float:
+    def calculate_mse(self, img1_path: str, img2_path: str, max_height: Optional[int] = None) -> float:
         """Calculate Mean Squared Error between two images."""
         img1 = cv2.imread(img1_path)
         img2 = cv2.imread(img2_path)
+
+        if max_height is not None:
+            img1 = img1[:max_height, :]
+            img2 = img2[:max_height, :]
         
         if img1.shape != img2.shape:
             height = min(img1.shape[0], img2.shape[0])
@@ -67,10 +75,12 @@ class ImageComparator:
         mse = np.mean((img1.astype(float) - img2.astype(float)) ** 2)
         return float(mse)
     
-    def calculate_perceptual_hash(self, img_path: str, hash_size: int = 8) -> str:
+    def calculate_perceptual_hash(self, img_path: str, hash_size: int = 8, max_height: Optional[int] = None) -> str:
         """Calculate perceptual hash of an image."""
-        img = Image.open(img_path)
-        return str(imagehash.phash(img, hash_size=hash_size))
+        with Image.open(img_path) as img:
+            if max_height is not None:
+                img = img.crop((0, 0, img.width, min(max_height, img.height)))
+            return str(imagehash.phash(img, hash_size=hash_size))
     
     def compare_hashes(self, hash1: str, hash2: str) -> int:
         """Compare two perceptual hashes (lower is more similar)."""
@@ -228,7 +238,7 @@ def create_visual_diff(
     return output_path
 
 
-def calculate_similarity(img1_path: str, img2_path: str) -> Dict[str, float]:
+def calculate_similarity(img1_path: str, img2_path: str, height_mode: str = "full") -> Dict[str, float]:
     """
     Calculate various similarity metrics between two images.
     
@@ -237,6 +247,10 @@ def calculate_similarity(img1_path: str, img2_path: str) -> Dict[str, float]:
     """
     comparator = ImageComparator()
     total_start = time.perf_counter()
+    comparison_height = None
+    if height_mode == "expected":
+        with Image.open(img2_path) as target_image:
+            comparison_height = target_image.height
 
     ssim_elapsed_ms = 0
     mse_elapsed_ms = 0
@@ -244,7 +258,7 @@ def calculate_similarity(img1_path: str, img2_path: str) -> Dict[str, float]:
 
     try:
         ssim_start = time.perf_counter()
-        ssim_score = comparator.calculate_ssim(img1_path, img2_path)
+        ssim_score = comparator.calculate_ssim(img1_path, img2_path, comparison_height)
         ssim_elapsed_ms = int((time.perf_counter() - ssim_start) * 1000)
     except:
         ssim_score = 0.0
@@ -252,7 +266,7 @@ def calculate_similarity(img1_path: str, img2_path: str) -> Dict[str, float]:
     
     try:
         mse_start = time.perf_counter()
-        mse_score = comparator.calculate_mse(img1_path, img2_path)
+        mse_score = comparator.calculate_mse(img1_path, img2_path, comparison_height)
         mse_elapsed_ms = int((time.perf_counter() - mse_start) * 1000)
     except:
         mse_score = float('inf')
@@ -260,8 +274,8 @@ def calculate_similarity(img1_path: str, img2_path: str) -> Dict[str, float]:
     
     try:
         hash_start = time.perf_counter()
-        hash1 = comparator.calculate_perceptual_hash(img1_path)
-        hash2 = comparator.calculate_perceptual_hash(img2_path)
+        hash1 = comparator.calculate_perceptual_hash(img1_path, max_height=comparison_height)
+        hash2 = comparator.calculate_perceptual_hash(img2_path, max_height=comparison_height)
         hash_distance = comparator.compare_hashes(hash1, hash2)
         hash_elapsed_ms = int((time.perf_counter() - hash_start) * 1000)
     except:

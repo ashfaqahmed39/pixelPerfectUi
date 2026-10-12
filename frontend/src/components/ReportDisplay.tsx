@@ -6,25 +6,23 @@ import { toast } from 'react-toastify'
 import DiffViewer from './DiffViewer'
 import { useAuth } from '../context/AuthContext'
 import type { DiffReport } from '../types/report'
+import type { CachedFormData } from '../types/comparisonForm'
+import { saveCompletedPrivateLogin } from '../utils/privateLoginStorage'
+import { trackEvent } from '../analytics/googleAnalytics'
+import {
+  DEFAULT_REPORT_VIEW_DEFAULTS,
+  REPORT_VIEW_LABELS,
+  normalizeReportViewTargetDefaults,
+  type DifferenceHeightMode,
+  type ReportViewDefaults,
+  type ReportViewMode,
+} from '../types/reportView'
 
 interface ReportDisplayProps {
   jobId: string
   onBack: () => void
   fromHistory?: boolean  // If true, skip progress polling and fetch report directly
-  retryFormData?: {
-    figmaUrl: string
-    figmaToken: string
-    figmaNodeId?: string
-    websiteUrl: string
-    implementationTarget?: 'website' | 'app'
-    implementationSource?: 'website_url' | 'website_upload' | 'app_capture' | 'app_upload'
-    viewportWidth: string
-    viewportHeight: string
-    comparisonMode: string
-    screenshotMode?: 'fullpage' | 'component'
-    componentSelector?: string
-    loginScript?: string
-  } | null
+  retryFormData?: CachedFormData | null
 }
 
 const COMPONENT_SELECTOR_SUGGESTION_KEY = 'pixel_perfect_component_selector_suggestion'
@@ -136,7 +134,7 @@ export default function ReportDisplay({
 }: ReportDisplayProps) {
   const navigate = useNavigate()
   const location = useLocation()
-  const { refreshUser } = useAuth()
+  const { user, refreshUser } = useAuth()
   const [report, setReport] = useState<DiffReport | null>(null)
   const [progress, setProgress] = useState(0)
   const [displayProgress, setDisplayProgress] = useState(0)  // Smoothed progress for display
@@ -144,7 +142,7 @@ export default function ReportDisplay({
   const [currentStep, setCurrentStep] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [viewMode, setViewMode] = useState<'sideBySide' | 'overlay' | 'difference' | 'split'>('split')
+  const [viewMode, setViewMode] = useState<ReportViewMode>('split')
   const [splitPosition, setSplitPosition] = useState(50)
   const splitContainerRef = useRef<HTMLDivElement>(null)
   const websiteImageRef = useRef<HTMLImageElement>(null)
@@ -167,11 +165,40 @@ export default function ReportDisplay({
   const [progressPollingStopped, setProgressPollingStopped] = useState(false)
   const differencesSectionRef = useRef<HTMLDivElement>(null)
   const downloadMenuRef = useRef<HTMLDivElement>(null)
+  const appliedReportViewDefaultRef = useRef('')
+  const [reportViewDefaults, setReportViewDefaults] = useState<ReportViewDefaults>(DEFAULT_REPORT_VIEW_DEFAULTS)
+  const [reportViewDefaultsLoaded, setReportViewDefaultsLoaded] = useState(false)
   const isComparingStepsRoute = location.pathname.startsWith('/comparing-steps/')
+  const implementationTarget = report?.implementation_target || report?.run_context?.implementation_target || retryFormData?.implementationTarget || 'website'
+  const activeReportViewDefaults = implementationTarget === 'app' ? reportViewDefaults.app : reportViewDefaults.website
+  const reportViewOrder = activeReportViewDefaults.order
 
   useEffect(() => {
     setProgressPollingStopped(false)
   }, [jobId, isComparingStepsRoute])
+
+  useEffect(() => {
+    let cancelled = false
+
+    axios.get<ReportViewDefaults>('/api/v1/report-view-defaults')
+      .then((response) => {
+        if (cancelled) return
+        setReportViewDefaults({
+          website: normalizeReportViewTargetDefaults(response.data?.website),
+          app: normalizeReportViewTargetDefaults(response.data?.app),
+        })
+      })
+      .catch(() => {
+        if (!cancelled) setReportViewDefaults(DEFAULT_REPORT_VIEW_DEFAULTS)
+      })
+      .finally(() => {
+        if (!cancelled) setReportViewDefaultsLoaded(true)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const isCancelledState = useCallback((status?: string, message?: string, error?: string): boolean => {
     const joined = `${status || ''} ${message || ''} ${error || ''}`.toLowerCase()
@@ -313,7 +340,13 @@ export default function ReportDisplay({
   }, [jobId, persistIgnoredDifferences])
 
   // Compute pixel difference between two images
-  const computeDifference = useCallback((figmaUrl: string, websiteUrl: string, threshold: number) => {
+  const computeDifference = useCallback((
+    figmaUrl: string,
+    websiteUrl: string,
+    threshold: number,
+    heightMode: DifferenceHeightMode,
+    target: 'website' | 'app',
+  ) => {
     if (!canvasRef.current) return
     
     setDiffLoading(true)
@@ -333,9 +366,17 @@ export default function ReportDisplay({
       loaded++
       if (loaded < 2) return
       
-      // Choose the common comparison area for both screenshots
-      const targetWidth = Math.min(img1.width, img2.width)
-      const targetHeight = Math.min(img1.height, img2.height)
+      const normalizeWebsiteWidth = target === 'website'
+      const comparedWebsiteWidth = normalizeWebsiteWidth ? img1.width : img2.width
+      const comparedWebsiteHeight = normalizeWebsiteWidth
+        ? Math.max(1, Math.round(img2.height * (img1.width / img2.width)))
+        : img2.height
+      const targetWidth = normalizeWebsiteWidth
+        ? img1.width
+        : Math.max(img1.width, img2.width)
+      const targetHeight = heightMode === 'expected'
+        ? comparedWebsiteHeight
+        : Math.max(img1.height, comparedWebsiteHeight)
 
       if (targetWidth <= 0 || targetHeight <= 0) {
         console.error('Invalid image dimensions for diff comparison', {
@@ -365,9 +406,14 @@ export default function ReportDisplay({
       
       if (!tempCtx1 || !tempCtx2) return
 
-      // Scale both screenshots to the same size before diff
-      tempCtx1.drawImage(img1, 0, 0, img1.width, img1.height, 0, 0, targetWidth, targetHeight)
-      tempCtx2.drawImage(img2, 0, 0, img2.width, img2.height, 0, 0, targetWidth, targetHeight)
+      tempCtx1.drawImage(img1, 0, 0)
+      if (normalizeWebsiteWidth) {
+        tempCtx2.imageSmoothingEnabled = true
+        tempCtx2.imageSmoothingQuality = 'high'
+        tempCtx2.drawImage(img2, 0, 0, comparedWebsiteWidth, comparedWebsiteHeight)
+      } else {
+        tempCtx2.drawImage(img2, 0, 0)
+      }
 
       // Get image data
       const data1 = tempCtx1.getImageData(0, 0, targetWidth, targetHeight)
@@ -375,6 +421,23 @@ export default function ReportDisplay({
       const diffData = ctx.createImageData(targetWidth, targetHeight)
 
       for (let i = 0; i < data1.data.length; i += 4) {
+        const pixelIndex = i / 4
+        const x = pixelIndex % targetWidth
+        const y = Math.floor(pixelIndex / targetWidth)
+        const isInFigma = x < img1.width && y < img1.height
+        const isInWebsite = x < comparedWebsiteWidth && y < comparedWebsiteHeight
+
+        if (!isInFigma || !isInWebsite) {
+          const isFigmaOnly = isInFigma && !isInWebsite
+          const isWebsiteOnly = isInWebsite && !isInFigma
+
+          diffData.data[i] = isFigmaOnly ? 255 : 0
+          diffData.data[i + 1] = 0
+          diffData.data[i + 2] = isWebsiteOnly ? 255 : 0
+          diffData.data[i + 3] = isFigmaOnly || isWebsiteOnly ? 255 : 0
+          continue
+        }
+
         const r1 = data1.data[i]
         const g1 = data1.data[i + 1]
         const b1 = data1.data[i + 2]
@@ -431,9 +494,23 @@ export default function ReportDisplay({
   // Compute difference when view mode changes to 'difference' or threshold changes
   useEffect(() => {
     if (viewMode === 'difference' && report?.figma_screenshot_url && report?.website_screenshot_url) {
-      computeDifference(report.figma_screenshot_url, report.website_screenshot_url, diffThreshold)
+      computeDifference(
+        report.figma_screenshot_url,
+        report.website_screenshot_url,
+        diffThreshold,
+        activeReportViewDefaults.difference_height_mode,
+        implementationTarget,
+      )
     }
-  }, [viewMode, diffThreshold, report?.figma_screenshot_url, report?.website_screenshot_url, computeDifference])
+  }, [
+    viewMode,
+    diffThreshold,
+    report?.figma_screenshot_url,
+    report?.website_screenshot_url,
+    activeReportViewDefaults.difference_height_mode,
+    implementationTarget,
+    computeDifference,
+  ])
 
   useEffect(() => {
     const figmaSrc = report?.figma_screenshot_url
@@ -529,8 +606,15 @@ export default function ReportDisplay({
           if (retryFormData?.websiteUrl) {
             persistWebsiteUrlHistory(retryFormData.websiteUrl)
           }
+          if (user?.id && retryFormData) {
+            saveCompletedPrivateLogin(user.id, retryFormData)
+          }
           // Only show toast for new comparisons, not historical ones, and only once
           setToastShown(true)
+          trackEvent('comparison_complete', {
+            implementation_target: retryFormData?.implementationTarget || 'website',
+            implementation_source: retryFormData?.implementationSource || 'website_url',
+          })
           toast.success('Comparison completed successfully!')
           // Refresh user data to update comparison count
           refreshUser()
@@ -659,7 +743,7 @@ export default function ReportDisplay({
     return () => {
       clearInterval(progressInterval)
     }
-  }, [jobId, isComparingStepsRoute, isCancelling, navigate, refreshUser, isCancelledState, routeToNotFound, retryFormData, progressPollingStopped])
+  }, [jobId, isComparingStepsRoute, isCancelling, navigate, refreshUser, isCancelledState, routeToNotFound, retryFormData, progressPollingStopped, user?.id])
 
   useEffect(() => {
     const visualPending = Boolean(report?.visual_processing) && report?.visual_status === 'processing'
@@ -710,7 +794,15 @@ export default function ReportDisplay({
   }, [jobId, report?.visual_processing, report?.visual_status, report?.issue_preview_processing, report?.issue_preview_status])
 
   const stage0ReasonCode = report?.early_exit_reason?.code
-  const implementationTarget = report?.implementation_target || report?.run_context?.implementation_target || retryFormData?.implementationTarget || 'website'
+
+  useEffect(() => {
+    if (!reportViewDefaultsLoaded) return
+    const applicationKey = `${jobId}:${implementationTarget}`
+    if (appliedReportViewDefaultRef.current === applicationKey) return
+    appliedReportViewDefaultRef.current = applicationKey
+    setViewMode(activeReportViewDefaults.default_view)
+  }, [activeReportViewDefaults.default_view, implementationTarget, jobId, reportViewDefaultsLoaded])
+
   const targetLabel = implementationTarget === 'app' ? 'App' : 'Website'
   const targetLower = implementationTarget === 'app' ? 'app' : 'website'
   const stage0Signals = (report?.decision_trace as any)?.signals || {}
@@ -927,6 +1019,34 @@ export default function ReportDisplay({
       const safeWidth = Number.isFinite(viewportWidth) ? viewportWidth : 1440
       const safeHeight = Number.isFinite(viewportHeight) ? viewportHeight : 1024
       const normalizedLoginScript = (retryFormData.loginScript || '').trim()
+      let googleProfileId: string | null = null
+
+      if (retryFormData.privateLoginEnabled && retryFormData.privateLoginType === 'google') {
+        if (!retryFormData.googleProfileId) {
+          toast.error('The saved Google session is unavailable. Continue from the form to set it up again.')
+          onBack()
+          return
+        }
+        const prepareResponse = await axios.post(`/api/v1/google-profiles/${retryFormData.googleProfileId}/prepare`, {
+          target_url: retryFormData.websiteUrl,
+          ...(retryFormData.googleEmail && retryFormData.googlePassword
+            ? {
+              credentials: {
+                email: retryFormData.googleEmail,
+                password: retryFormData.googlePassword,
+              },
+            }
+            : {}),
+        })
+        if (prepareResponse.data.action_required || !prepareResponse.data.ready) {
+          const payload: SelectorSuggestionPayload = { selector: normalizedSelector, autoRetry: false }
+          localStorage.setItem(COMPONENT_SELECTOR_SUGGESTION_KEY, JSON.stringify(payload))
+          toast.info(prepareResponse.data.message || 'The Google session needs setup before retrying. Returning to the form safely.')
+          onBack()
+          return
+        }
+        googleProfileId = retryFormData.googleProfileId
+      }
 
       const response = await axios.post('/api/v1/compare', {
         figma_input: {
@@ -955,7 +1075,8 @@ export default function ReportDisplay({
           include_screenshots: true,
           generate_html_report: true,
           force_refresh: false,
-          login_script: normalizedLoginScript || null,
+          login_script: googleProfileId ? null : (normalizedLoginScript || null),
+          google_profile_id: googleProfileId,
           screenshot_mode: 'component',
           component_selector: normalizedSelector,
         },
@@ -1643,61 +1764,25 @@ export default function ReportDisplay({
                 {report.figma_screenshot_url && report.website_screenshot_url && !figmaImageError && !websiteImageError && (
                   <div className="flex items-center gap-2">
                     <div className="flex bg-gray-100 rounded-lg p-1">
-                      <button
-                        onClick={() => {
-                          setVisualModeLoading(true)
-                          setViewMode('split')
-                        }}
-                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
-                          viewMode === 'split' 
-                            ? 'bg-white text-gray-900 shadow-sm' 
-                            : 'text-gray-600 hover:text-gray-900'
-                        }`}
-                      >
-                        <SplitSquareHorizontal className="w-3.5 h-3.5" />
-                        Split
-                      </button>
-                      <button
-                        onClick={() => {
-                          setVisualModeLoading(true)
-                          setViewMode('sideBySide')
-                        }}
-                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all ${
-                          viewMode === 'sideBySide' 
-                            ? 'bg-white text-gray-900 shadow-sm' 
-                            : 'text-gray-600 hover:text-gray-900'
-                        }`}
-                      >
-                        Side by Side
-                      </button>
-                      <button
-                        onClick={() => {
-                          setVisualModeLoading(true)
-                          setViewMode('overlay')
-                        }}
-                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
-                          viewMode === 'overlay' 
-                            ? 'bg-white text-gray-900 shadow-sm' 
-                            : 'text-gray-600 hover:text-gray-900'
-                        }`}
-                      >
-                        <Layers className="w-3.5 h-3.5" />
-                        Overlay
-                      </button>
-                      <button
-                        onClick={() => {
-                          setVisualModeLoading(false)
-                          setViewMode('difference')
-                        }}
-                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
-                          viewMode === 'difference' 
-                            ? 'bg-white text-gray-900 shadow-sm' 
-                            : 'text-gray-600 hover:text-gray-900'
-                        }`}
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        Difference
-                      </button>
+                      {reportViewOrder.map((mode) => (
+                        <button
+                          key={mode}
+                          onClick={() => {
+                            setVisualModeLoading(mode !== 'difference')
+                            setViewMode(mode)
+                          }}
+                          className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all flex items-center gap-1 ${
+                            viewMode === mode
+                              ? 'bg-white text-gray-900 shadow-sm'
+                              : 'text-gray-600 hover:text-gray-900'
+                          }`}
+                        >
+                          {mode === 'split' && <SplitSquareHorizontal className="w-3.5 h-3.5" />}
+                          {mode === 'overlay' && <Layers className="w-3.5 h-3.5" />}
+                          {mode === 'difference' && <Sparkles className="w-3.5 h-3.5" />}
+                          {REPORT_VIEW_LABELS[mode]}
+                        </button>
+                      ))}
                     </div>
                   </div>
                 )}

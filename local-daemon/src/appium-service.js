@@ -4,6 +4,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { assertSupportedNodeVersion } from './node-version.js'
 
 const daemonDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const appiumEntry = path.join(daemonDir, 'node_modules', 'appium', 'index.js')
@@ -39,9 +40,14 @@ const getFreePort = () => new Promise((resolve, reject) => {
   })
 })
 
-const waitForAppium = async (url, processRef) => {
+const waitForAppium = async (url, processRef, getStartupDetail) => {
   for (let attempt = 0; attempt < 80; attempt += 1) {
-    if (processRef.exitCode !== null) throw new Error('Appium stopped before it became ready')
+    if (processRef.exitCode !== null || processRef.signalCode !== null || processRef.startupError) {
+      const status = processRef.startupError?.message
+        || (processRef.signalCode ? `terminated by ${processRef.signalCode}` : `exited with code ${processRef.exitCode}`)
+      const detail = getStartupDetail()
+      throw new Error(`Appium stopped before it became ready (${status})${detail ? `: ${detail}` : ''}`)
+    }
     try {
       const response = await fetch(`${url}/status`)
       if (response.ok) return
@@ -50,10 +56,12 @@ const waitForAppium = async (url, processRef) => {
     }
     await sleep(250)
   }
-  throw new Error('Appium did not become ready within 20 seconds')
+  const detail = getStartupDetail()
+  throw new Error(`Appium did not become ready within 20 seconds${detail ? `: ${detail}` : ''}`)
 }
 
 export const ensureAppiumServer = async () => {
+  assertSupportedNodeVersion()
   if (appiumServer && appiumProcess?.exitCode === null) return appiumServer
   if (startupPromise) return startupPromise
 
@@ -72,13 +80,26 @@ export const ensureAppiumServer = async () => {
         ANDROID_HOME: getAndroidSdkRoot(),
         ANDROID_SDK_ROOT: getAndroidSdkRoot(),
       },
-      stdio: ['ignore', 'inherit', 'inherit'],
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+
+    let startupOutput = ''
+    const captureOutput = (stream, output) => {
+      stream.on('data', (chunk) => {
+        output.write(chunk)
+        startupOutput = `${startupOutput}${chunk}`.slice(-8000)
+      })
+    }
+    captureOutput(processRef.stdout, process.stdout)
+    captureOutput(processRef.stderr, process.stderr)
+    processRef.on('error', (error) => {
+      processRef.startupError = error
     })
 
     appiumProcess = processRef
     const url = `http://127.0.0.1:${port}`
     try {
-      await waitForAppium(url, processRef)
+      await waitForAppium(url, processRef, () => startupOutput.trim())
       appiumServer = { hostname: '127.0.0.1', port, path: '/', url }
       return appiumServer
     } catch (error) {

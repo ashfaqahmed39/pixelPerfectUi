@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl, model_validator
 from typing import Optional, List, Dict, Any, Literal
 from enum import Enum
 from datetime import datetime
@@ -59,6 +59,9 @@ class ComparisonOptions(BaseModel):
     generate_html_report: bool = Field(True, description="Generate HTML report")
     force_refresh: bool = Field(False, description="Force refresh data from Figma, bypassing cache")
     login_script: Optional[str] = Field(None, description="Login script for private sites")
+    google_profile_id: Optional[str] = Field(
+        None, description="Saved Google browser profile to use for capture"
+    )
     screenshot_mode: Literal["fullpage", "component"] = Field(
         "fullpage",
         description="Screenshot mode: full page or component-based selector capture"
@@ -75,6 +78,171 @@ class ComparisonOptions(BaseModel):
         None,
         description="Figma image normalization options applied before visual comparison"
     )
+
+    @model_validator(mode="after")
+    def validate_authentication_mode(self):
+        if self.google_profile_id and self.login_script:
+            raise ValueError("google_profile_id and login_script are mutually exclusive")
+        return self
+
+
+class LoginLocatorStartRequest(BaseModel):
+    target_url: HttpUrl
+    username: Optional[str] = Field(None, max_length=1024)
+    password: Optional[str] = Field(None, max_length=4096)
+
+
+class LoginLocatorStartResponse(BaseModel):
+    session_id: str
+    step: str
+    can_complete: bool = False
+
+
+class LoginLocatorClickRequest(BaseModel):
+    x: float
+    y: float
+    image_width: float = Field(gt=0)
+    image_height: float = Field(gt=0)
+    username: Optional[str] = Field(None, max_length=1024)
+    password: Optional[str] = Field(None, max_length=4096)
+    field: Optional[str] = Field(
+        None,
+        pattern="^(username_css|password_css|submit_css|post_login_css)$",
+    )
+
+
+class LoginLocatorClickResponse(BaseModel):
+    step: str
+    selector: str = ""
+    locators: Dict[str, str] = Field(default_factory=dict)
+    can_complete: bool = False
+    complete: bool = False
+
+
+class LoginLocatorValuesRequest(BaseModel):
+    username: Optional[str] = Field(None, max_length=1024)
+    password: Optional[str] = Field(None, max_length=4096)
+
+
+class LoginLocatorCompleteRequest(BaseModel):
+    locators: Dict[str, str] = Field(default_factory=dict)
+
+
+class GoogleBrowserProfileStatus(str, Enum):
+    PENDING = "pending"
+    SETTING_UP = "setting_up"
+    READY = "ready"
+    INVALID = "invalid"
+    ERROR = "error"
+
+
+class GoogleProfileSetupStatus(str, Enum):
+    STARTING = "starting"
+    ACTIVE = "active"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    EXPIRED = "expired"
+    CANCELLED = "cancelled"
+
+
+class GoogleProfileCredentials(BaseModel):
+    email: str = Field(..., max_length=320, repr=False)
+    password: str = Field(..., max_length=4096, repr=False)
+
+
+class GoogleProfileSetupStartRequest(BaseModel):
+    target_url: HttpUrl
+    email: str = Field(..., max_length=320, repr=False)
+    password: str = Field(..., max_length=4096, repr=False)
+
+
+class GoogleProfileSetupStartResponse(BaseModel):
+    setup_id: str
+    profile_id: str
+    status: GoogleProfileSetupStatus
+    expires_at: datetime
+
+
+class GoogleProfileSetupStatusResponse(BaseModel):
+    setup_id: str
+    profile_id: str
+    status: GoogleProfileSetupStatus
+    stage: str
+    ready: bool
+    auth_flow_started: bool = False
+    current_url: Optional[str] = None
+    expires_at: datetime
+    error: Optional[str] = None
+
+
+class GoogleProfileSetupClickRequest(BaseModel):
+    x: float = Field(ge=0)
+    y: float = Field(ge=0)
+    display_width: float = Field(gt=0)
+    display_height: float = Field(gt=0)
+
+
+class GoogleProfileSetupTypeRequest(BaseModel):
+    text: str = Field(..., max_length=4096, repr=False)
+
+
+class GoogleProfileSetupKeyRequest(BaseModel):
+    key: str = Field(..., min_length=1, max_length=100)
+
+
+class GoogleProfileSetupScrollRequest(BaseModel):
+    delta_x: float = 0
+    delta_y: float
+
+
+class GoogleProfileSetupInteractionResponse(BaseModel):
+    setup_id: str
+    status: GoogleProfileSetupStatus
+    stage: str
+    ready: bool
+    auth_flow_started: bool = False
+    current_url: Optional[str] = None
+
+
+class GoogleProfileSetupCompleteResponse(BaseModel):
+    profile_id: str
+    status: GoogleBrowserProfileStatus
+    masked_email: str
+    target_origin: str
+
+
+class GoogleBrowserProfileSummary(BaseModel):
+    id: str
+    target_origin: str
+    login_url: Optional[str] = None
+    masked_email: str
+    status: GoogleBrowserProfileStatus
+    last_saved_at: Optional[datetime] = None
+    last_verified_at: Optional[datetime] = None
+    last_used_at: Optional[datetime] = None
+    last_error: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class GoogleProfilePrepareRequest(BaseModel):
+    target_url: HttpUrl
+    credentials: Optional[GoogleProfileCredentials] = Field(None, repr=False)
+
+
+class GoogleProfilePrepareResponse(BaseModel):
+    profile_id: str
+    status: GoogleBrowserProfileStatus
+    ready: bool
+    action_required: bool = False
+    message: Optional[str] = None
+
+
+class LoginLocatorDetectionResponse(BaseModel):
+    username_css: str = ""
+    password_css: str = ""
+    submit_css: str = ""
+    post_login_css: str = ""
 
 
 class WebsiteInput(BaseModel):

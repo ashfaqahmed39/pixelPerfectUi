@@ -4,6 +4,7 @@ import { areIosFramesEquivalent, scaleIosScrollRect, stitchIosFrames } from './i
 const MAX_FRAMES = 30
 const SCROLL_SETTLE_MS = 800
 const RENDER_SETTLE_MS = 300
+const SCROLL_DISTANCE = 0.4
 const SCROLLABLE_XPATH = '//*[self::XCUIElementTypeScrollView or self::XCUIElementTypeTable or self::XCUIElementTypeCollectionView or self::XCUIElementTypeWebView]'
 const FIXED_CHROME_XPATH = '//*[self::XCUIElementTypeNavigationBar or self::XCUIElementTypeToolbar or self::XCUIElementTypeTabBar or self::XCUIElementTypeStatusBar]'
 const ANCHOR_TYPES = new Set(['StaticText', 'Button', 'Image', 'Link'])
@@ -40,7 +41,7 @@ const createAppiumClient = async (server, capabilities) => {
     findFixedChromeElements: () => appiumRequest(server, 'POST', `${sessionPath}/elements`, { using: 'xpath', value: FIXED_CHROME_XPATH }),
     getElementRect: (elementId) => appiumRequest(server, 'GET', `${sessionPath}/element/${encodeURIComponent(elementId)}/rect`),
     getSourceTree: () => execute('mobile: source', [{ format: 'json' }]),
-    scroll: (elementId, direction) => execute('mobile: scroll', [{ elementId, direction, distance: 0.75 }]),
+    scroll: (elementId, direction) => execute('mobile: scroll', [{ elementId, direction, distance: SCROLL_DISTANCE }]),
     takeScreenshot: () => appiumRequest(server, 'GET', `${sessionPath}/screenshot`),
     deleteSession: () => appiumRequest(server, 'DELETE', sessionPath),
   }
@@ -179,7 +180,7 @@ const runIosFullPageCapture = async ({ deviceId, platformVersion }) => {
       'appium:shouldTerminateApp': false,
       'appium:useNewWDA': false,
       'appium:newCommandTimeout': 300,
-      'appium:wdaLaunchTimeout': 120000,
+      'appium:wdaLaunchTimeout': 180000,
       'appium:wdaStartupRetries': 1,
       'appium:screenshotQuality': 0,
       'appium:disableAutomaticScreenshots': true,
@@ -202,9 +203,9 @@ const runIosFullPageCapture = async ({ deviceId, platformVersion }) => {
       image: initialImage,
       anchors: await getAccessibilityAnchors(driver, scrollRect.sourceRect),
     }
-    const topFrame = await scrollToTop(driver, scrollable.elementId, initialFrame, scrollRect)
+    // const topFrame = await scrollToTop(driver, scrollable.elementId, initialFrame, scrollRect)
 
-    const frames = [topFrame]
+    const frames = [initialFrame]
     let reachedBottom = false
     while (frames.length < MAX_FRAMES) {
       await driver.scroll(scrollable.elementId, 'down')

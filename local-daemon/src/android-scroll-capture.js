@@ -1,7 +1,7 @@
 import { ensureAppiumServer } from './appium-service.js'
 import { stitchAndroidFrames } from './image-stitcher.js'
 
-const MAX_FRAMES = 20
+const MAX_FRAMES = 30
 let captureQueue = Promise.resolve()
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -118,6 +118,8 @@ const runAndroidFullPageCapture = async ({ deviceId, run, adbArgs }) => {
         'appium:forceAppLaunch': false,
         'appium:autoLaunch': false,
         'appium:newCommandTimeout': 180,
+        'appium:skipDeviceInitialization': true,
+        'appium:ignoreHiddenApiPolicyError': true,
     })
 
     const activePackage = await driver.getCurrentPackage()
@@ -126,8 +128,8 @@ const runAndroidFullPageCapture = async ({ deviceId, run, adbArgs }) => {
     }
 
     const scrollable = await findScrollableElement(driver)
-    await scrollToTop(driver, scrollable.elementId)
-    await sleep(400)
+    // await scrollToTop(driver, scrollable.elementId)
+    // await sleep(400)
 
     const frames = [await captureFrame(driver)]
     let reachedBottom = false
@@ -141,15 +143,19 @@ const runAndroidFullPageCapture = async ({ deviceId, run, adbArgs }) => {
       }
     }
 
-    if (!reachedBottom && frames.length >= MAX_FRAMES) {
-      throw new Error(`Android scroll capture exceeded the ${MAX_FRAMES}-frame limit`)
+    const image = await stitchAndroidFrames(frames, excludeSystemBars(scrollable.rect, foreground.windowDump))
+    return {
+      image,
+      truncated: !reachedBottom && frames.length >= MAX_FRAMES,
+      frameCount: frames.length,
     }
-
-    return stitchAndroidFrames(frames, excludeSystemBars(scrollable.rect, foreground.windowDump))
   } catch (error) {
     const message = String(error?.message || error)
     if (/Could not find a driver|automationName.*UiAutomator2|not installed/i.test(message)) {
       throw new Error('Appium UiAutomator2 is not installed. Reinstall the Local Device Helper.')
+    }
+    if (/INSTALL_GRANT_RUNTIME_PERMISSIONS|settings_apk-debug\.apk.*failed to install/i.test(message)) {
+      throw new Error('The Android device blocked Appium helper permission grants. Enable Install via USB or USB debugging (Security settings) in Developer options, then reconnect the device and retry.')
     }
     throw error
   } finally {

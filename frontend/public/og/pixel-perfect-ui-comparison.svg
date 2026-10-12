@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">Pixel Perfect UI visual comparison</title>
+  <desc id="desc">Figma and uploaded image references compared with websites and mobile apps</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#160b2c"/>
+      <stop offset="0.55" stop-color="#3b176d"/>
+      <stop offset="1" stop-color="#0e7490"/>
+    </linearGradient>
+    <linearGradient id="line" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#c084fc"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <circle cx="1040" cy="80" r="260" fill="#22d3ee" opacity=".09"/>
+  <circle cx="120" cy="620" r="300" fill="#ec4899" opacity=".12"/>
+  <text x="80" y="102" fill="#d8b4fe" font-family="Arial, sans-serif" font-size="28" font-weight="700" letter-spacing="3">PIXEL PERFECT UI</text>
+  <text x="80" y="196" fill="#fff" font-family="Arial, sans-serif" font-size="58" font-weight="800">Compare every design.</text>
+  <text x="80" y="266" fill="#fff" font-family="Arial, sans-serif" font-size="58" font-weight="800">Perfect every interface.</text>
+  <g transform="translate(80 340)">
+    <rect width="440" height="174" rx="24" fill="#fff" opacity=".1" stroke="#c084fc" stroke-width="2"/>
+    <text x="32" y="48" fill="#d8b4fe" font-family="Arial, sans-serif" font-size="22" font-weight="700">REFERENCE</text>
+    <text x="32" y="102" fill="#fff" font-family="Arial, sans-serif" font-size="34" font-weight="700">Figma or Image</text>
+    <text x="32" y="140" fill="#ddd6fe" font-family="Arial, sans-serif" font-size="21">Link, OAuth, PNG, JPG or SVG</text>
+  </g>
+  <path d="M542 427h92" stroke="url(#line)" stroke-width="8" stroke-linecap="round"/>
+  <path d="m620 408 22 19-22 19" fill="none" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="translate(664 340)">
+    <rect width="456" height="174" rx="24" fill="#fff" opacity=".1" stroke="#22d3ee" stroke-width="2"/>
+    <text x="32" y="48" fill="#67e8f9" font-family="Arial, sans-serif" font-size="22" font-weight="700">IMPLEMENTATION</text>
+    <text x="32" y="102" fill="#fff" font-family="Arial, sans-serif" font-size="34" font-weight="700">Website or App</text>
+    <text x="32" y="140" fill="#cffafe" font-family="Arial, sans-serif" font-size="21">Capture live or upload a screenshot</text>
+  </g>
+  <text x="80" y="580" fill="#e9d5ff" font-family="Arial, sans-serif" font-size="24">Visual diffs · Accuracy scores · Issue reports</text>
+</svg>

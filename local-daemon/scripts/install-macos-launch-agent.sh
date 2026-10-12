@@ -13,6 +13,8 @@ if [ -z "${NODE_BIN}" ]; then
   exit 1
 fi
 
+"${NODE_BIN}" "${DAEMON_DIR}/scripts/check-node-version.mjs"
+
 if [ -z "${ADB_BIN}" ] && command -v brew >/dev/null 2>&1; then
   echo "adb was not found. Installing Android platform tools with Homebrew..."
   brew install android-platform-tools

@@ -19,6 +19,16 @@ from app.services.report_generator import ReportGenerator
 from app.services.job_storage import job_storage
 from app.services.comparison_service import history_db
 from app.services.user_service import user_db
+from app.db.base import SessionLocal
+from app.services.google_profile_service import (
+    GoogleComparisonActionRequired,
+    GoogleProfileAccessError,
+    analyze_with_google_profile,
+    get_owned_profile,
+)
+from app.services.google_browser_runtime import safe_url
+from app.services.google_profile_storage import GoogleProfileStorage
+from app.services.google_url_security import validate_public_target_url
 from app.config import get_settings
 from app.utils.url_validator import validate_url
 from app.utils.retry_handler import retry_async, NetworkError, get_user_friendly_error
@@ -113,6 +123,66 @@ def _crop_figma_status_bar_images(
         "figma_status_bar_crop": metadata,
     }
     logger.info("Figma status bar crop applied: %s", metadata)
+    return metadata
+
+
+def _crop_figma_bottom_bar_images(
+    figma_data: Dict[str, Any],
+    options: Dict[str, Any],
+    implementation_target: Optional[str],
+) -> Dict[str, Any]:
+    """Crop the configured bottom bar from prepared Figma screenshots for app comparisons."""
+    if implementation_target != "app":
+        return {"cropped": False, "reason": "not_app"}
+
+    figma_normalization = options.get("figma_normalization") or {}
+    if not isinstance(figma_normalization, dict) or not figma_normalization.get("crop_bottom_bar"):
+        return {"cropped": False, "reason": "disabled"}
+
+    try:
+        requested_height = int(figma_normalization.get("bottom_bar_height") or 0)
+    except (TypeError, ValueError):
+        requested_height = 0
+    crop_height = max(0, min(200, requested_height))
+    if crop_height <= 0:
+        return {"cropped": False, "reason": "empty_height", "bottom_bar_height_px": crop_height}
+
+    image_exports = figma_data.get("image_exports") or {}
+    if not isinstance(image_exports, dict) or not image_exports:
+        return {"cropped": False, "reason": "missing_image_exports", "bottom_bar_height_px": crop_height}
+
+    cropped_exports: Dict[str, str] = {}
+    cropped_count = 0
+    for key, image_path in image_exports.items():
+        source_path = Path(str(image_path))
+        if not source_path.exists():
+            cropped_exports[key] = str(image_path)
+            continue
+
+        with Image.open(source_path) as raw_img:
+            img = raw_img.convert("RGB")
+            bottom_crop = min(crop_height, max(0, img.height - 1))
+            if bottom_crop <= 0:
+                cropped_exports[key] = str(source_path)
+                continue
+
+            target_path = source_path.with_name(f"{source_path.stem}_figma_bottom_bar_cropped.png")
+            cropped = img.crop((0, 0, img.width, img.height - bottom_crop))
+            cropped.save(target_path, "PNG")
+            cropped_exports[key] = str(target_path)
+            cropped_count += 1
+
+    figma_data["image_exports"] = cropped_exports
+    metadata = {
+        "cropped": cropped_count > 0,
+        "bottom_bar_height_px": crop_height,
+        "cropped_count": cropped_count,
+    }
+    figma_data["metadata"] = {
+        **(figma_data.get("metadata") or {}),
+        "figma_bottom_bar_crop": metadata,
+    }
+    logger.info("Figma bottom bar crop applied: %s", metadata)
     return metadata
 
 
@@ -620,6 +690,33 @@ async def process_comparison_job(
         implementation_source = implementation_source if implementation_source in {"website_url", "website_upload", "app_capture", "app_upload"} else "website_url"
         options["implementation_target"] = implementation_target
         options["implementation_source"] = implementation_source
+        google_profile_id = str(options.get("google_profile_id") or "").strip()
+        if google_profile_id:
+            if options.get("login_script"):
+                raise ValueError("google_profile_id and login_script are mutually exclusive")
+            if not user_id:
+                raise GoogleComparisonActionRequired(
+                    "Authentication is required for Google profile capture."
+                )
+            if implementation_target != "website" or website_input.get("type") != "url":
+                raise ValueError("Google profiles require a website URL target")
+            validation_db = SessionLocal()
+            try:
+                await validate_public_target_url(website_input.get("value", ""))
+                profile = get_owned_profile(
+                    validation_db, google_profile_id, user_id, website_input.get("value", "")
+                )
+                ready = profile.status == "ready" and bool(profile.encrypted_profile_path)
+                archive_exists = GoogleProfileStorage().archive_path(profile.id).is_file()
+                validation_db.rollback()
+                if not ready or not archive_exists:
+                    raise GoogleComparisonActionRequired(
+                        "The saved Google session is not ready. Reconnect it before capture."
+                    )
+            except (GoogleProfileAccessError, ValueError) as exc:
+                raise GoogleComparisonActionRequired(str(exc)) from exc
+            finally:
+                validation_db.close()
         
         job_storage.set_progress(job_id, ProgressUpdate(
             job_id=job_id,
@@ -634,7 +731,7 @@ async def process_comparison_job(
             is_valid, validation_error = validate_url(website_input["value"], check_dns=True)
             if not is_valid:
                 raise ValueError(f"Invalid website URL: {validation_error}")
-            logger.info(f"Website URL validation passed: {website_input['value']}")
+            logger.info("Website URL validation passed: %s", safe_url(website_input["value"]))
         elif website_input["type"] == "file":
             source_path = Path(website_input["value"])
             if not source_path.is_absolute():
@@ -798,20 +895,43 @@ async def process_comparison_job(
                 async def _capture_website() -> Dict:
                     nonlocal website_capture_elapsed_ms
                     website_capture_start = time.perf_counter()
-                    result = await retry_async(
-                        analyze_website_async,
-                        url=website_input["value"],
-                        output_dir=output_dir / "website",
-                        viewport=viewport,
-                        timeout=settings.PLAYWRIGHT_TIMEOUT,
-                        login_script=options.get("login_script"),
-                        screenshot_mode=options.get("screenshot_mode", "fullpage"),
-                        component_selector=options.get("component_selector"),
-                        selector_resolution_callback=_selector_resolution_callback,
-                        max_retries=3,
-                        initial_delay=2.0,
-                        backoff_factor=2.0
-                    )
+                    if google_profile_id:
+                        profile_db = SessionLocal()
+                        try:
+                            profile = get_owned_profile(
+                                profile_db,
+                                google_profile_id,
+                                user_id,
+                                website_input["value"],
+                            )
+                            result = await analyze_with_google_profile(
+                                db=profile_db,
+                                profile=profile,
+                                target_url=website_input["value"],
+                                output_dir=output_dir / "website",
+                                viewport=viewport,
+                                timeout=settings.PLAYWRIGHT_TIMEOUT,
+                                screenshot_mode=options.get("screenshot_mode", "fullpage"),
+                                component_selector=options.get("component_selector"),
+                                selector_resolution_callback=_selector_resolution_callback,
+                            )
+                        finally:
+                            profile_db.close()
+                    else:
+                        result = await retry_async(
+                            analyze_website_async,
+                            url=website_input["value"],
+                            output_dir=output_dir / "website",
+                            viewport=viewport,
+                            timeout=settings.PLAYWRIGHT_TIMEOUT,
+                            login_script=options.get("login_script"),
+                            screenshot_mode=options.get("screenshot_mode", "fullpage"),
+                            component_selector=options.get("component_selector"),
+                            selector_resolution_callback=_selector_resolution_callback,
+                            max_retries=3,
+                            initial_delay=2.0,
+                            backoff_factor=2.0
+                        )
                     website_capture_elapsed_ms = int((time.perf_counter() - website_capture_start) * 1000)
                     return result
 
@@ -882,6 +1002,7 @@ async def process_comparison_job(
                 }
 
         figma_crop_metadata = _crop_figma_status_bar_images(figma_data, options, implementation_target)
+        figma_bottom_crop_metadata = _crop_figma_bottom_bar_images(figma_data, options, implementation_target)
 
         logger.info(
             "ParallelTiming stage=figma_website_parallel elapsed_ms=%d job_id=%s website_capture_ms=%d figma_image_export_ms=%d",
@@ -921,6 +1042,11 @@ async def process_comparison_job(
             report.decision_trace = {
                 **(report.decision_trace or {}),
                 "figma_status_bar_crop": figma_crop_metadata,
+            }
+        if figma_bottom_crop_metadata.get("cropped"):
+            report.decision_trace = {
+                **(report.decision_trace or {}),
+                "figma_bottom_bar_crop": figma_bottom_crop_metadata,
             }
         has_figma_image = bool(figma_data.get("image_exports"))
         has_website_image = bool(website_data.get("screenshot") or website_data.get("screenshot_path"))
@@ -1041,7 +1167,9 @@ async def process_comparison_job(
                 logger.warning("Failed to refund comparison credit for job %s and user %s", job_id, user_id)
         
         # Get user-friendly error message
-        error_message = str(e)
+        error_message = (
+            f"{e.code}: {e}" if isinstance(e, GoogleComparisonActionRequired) else str(e)
+        )
         if "err_name_not_resolved" in error_message.lower() or "name or service not known" in error_message.lower():
             error_message = "Cannot resolve the website domain. Please verify the URL is correct and the website exists."
         elif "connection refused" in error_message.lower():
@@ -1074,7 +1202,7 @@ async def process_comparison_job(
             status="failed",
             implementation_target=implementation_target,
             implementation_source=implementation_source,
-            error=str(e)
+            error=error_message
         )
         job_storage.set_result(job_id, error_report)
 

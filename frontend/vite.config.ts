@@ -7,6 +7,10 @@ const localDaemonTarget = process.env.VITE_LOCAL_DAEMON_PROXY_TARGET || 'http://
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
+  build: {
+    sourcemap: true,
+    manifest: true,
+  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

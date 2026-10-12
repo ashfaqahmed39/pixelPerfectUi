@@ -1,18 +1,22 @@
-import { useState, useEffect, useRef } from 'react'
+import { lazy, Suspense, useState, useEffect, useRef } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { ToastContainer } from 'react-toastify'
-import 'react-toastify/dist/ReactToastify.css'
 import { AuthProvider, useAuth } from './context/AuthContext'
-import ComparisonForm from './components/ComparisonForm'
-import ReportDisplay from './components/ReportDisplay'
-import Header from './components/Header'
-import HistoryView from './components/HistoryView'
-import AuthPage from './components/AuthPage'
-import ForgotPasswordPage from './components/ForgotPasswordPage'
-import ResetPasswordPage from './components/ResetPasswordPage'
 import PortfolioLandingPage from './components/PortfolioLandingPage'
-import AdminApp from './admin/App'
-import NotFoundPage from './components/NotFoundPage'
+import SeoHead from './components/SeoHead'
+import type { CachedFormData } from './types/comparisonForm'
+
+const AdminApp = lazy(() => import('./admin/App'))
+const AuthenticatedPortfolioPage = lazy(() => import('./components/AuthenticatedPortfolioPage'))
+const AppStyles = lazy(() => import('./components/AppStyles'))
+const AppToasts = lazy(() => import('./components/AppToasts'))
+const AuthPage = lazy(() => import('./components/AuthPage'))
+const ComparisonForm = lazy(() => import('./components/ComparisonForm'))
+const ForgotPasswordPage = lazy(() => import('./components/ForgotPasswordPage'))
+const Header = lazy(() => import('./components/Header'))
+const HistoryView = lazy(() => import('./components/HistoryView'))
+const NotFoundPage = lazy(() => import('./components/NotFoundPage'))
+const ReportDisplay = lazy(() => import('./components/ReportDisplay'))
+const ResetPasswordPage = lazy(() => import('./components/ResetPasswordPage'))
 
 type AuthView = 'login' | 'forgot-password' | 'reset-password'
 const HOME_PATH = '/compare'
@@ -21,22 +25,6 @@ const LOGIN_PATH = '/login'
 export interface ComparisonResult {
   jobId: string
   status: string
-}
-
-export interface CachedFormData {
-  figmaUrl: string
-  figmaToken: string
-  figmaNodeId?: string
-  websiteUrl: string
-  implementationTarget?: 'website' | 'app'
-  implementationSource?: 'website_url' | 'website_upload' | 'app_capture' | 'app_upload'
-  viewportWidth: string
-  viewportHeight: string
-  comparisonMode: string
-  screenshotMode?: 'fullpage' | 'component'
-  componentSelector?: string
-  loginScript?: string
-  uploadedFigmaStatusBarHeight?: string
 }
 
 function MainApp() {
@@ -49,6 +37,7 @@ function MainApp() {
   const location = useLocation()
   const { isAuthenticated, isLoading, user } = useAuth()
   const prevUserIdRef = useRef<string | null>(null)
+  const isPortfolio = location.pathname === '/'
 
   // Check for password reset URL params on mount
   useEffect(() => {
@@ -179,7 +168,7 @@ function MainApp() {
   }
 
   if (location.pathname.startsWith('/admin')) {
-    return <AdminApp />
+    return <Suspense fallback={<PageLoading />}><AppStyles /><AdminApp /></Suspense>
   }
 
   // Show auth page if not authenticated
@@ -194,36 +183,47 @@ function MainApp() {
 
     if (authView === 'forgot-password') {
       return (
+        <Suspense fallback={<PageLoading />}>
+        <AppStyles />
         <ForgotPasswordPage 
           onBack={() => setAuthView('login')} 
         />
+        </Suspense>
       )
     }
     
     if (authView === 'reset-password') {
       return (
+        <Suspense fallback={<PageLoading />}>
+        <AppStyles />
         <ResetPasswordPage 
           email={resetEmail}
           token={resetToken}
           onBack={() => setAuthView('login')}
           onSuccess={() => setAuthView('login')}
         />
+        </Suspense>
       )
     }
     
     return (
+      <Suspense fallback={<PageLoading />}>
+      <AppStyles />
       <AuthPage 
         onForgotPassword={() => setAuthView('forgot-password')} 
       />
+      </Suspense>
     )
   }
 
   if (location.pathname === '/') {
-    return <PortfolioLandingPage />
+    return <Suspense fallback={<PageLoading />}><AuthenticatedPortfolioPage /></Suspense>
   }
 
   // Show main app if authenticated
   return (
+    <Suspense fallback={<PageLoading />}>
+      {!isPortfolio && <AppStyles />}
     <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100">
       <Header />
       
@@ -262,7 +262,18 @@ function MainApp() {
         />
       )}
     </div>
+    </Suspense>
   )
+}
+
+function PageLoading() {
+  return <div style={{ minHeight: '100vh', background: '#f9fafb' }} aria-label="Loading" />
+}
+
+function RouteToasts() {
+  const { pathname } = useLocation()
+  if (pathname === '/') return null
+  return <Suspense fallback={null}><AppToasts /></Suspense>
 }
 
 function ReportRoute({
@@ -281,30 +292,21 @@ function ReportRoute({
   }
 
   return (
-    <ReportDisplay
+    <Suspense fallback={<PageLoading />}><ReportDisplay
       jobId={jobId}
       onBack={onBack}
       fromHistory={Boolean(routeState?.fromHistory)}
       retryFormData={cachedFormData}
-    />
+    /></Suspense>
   )
 }
 
 function App() {
   return (
     <AuthProvider>
+      <SeoHead />
       <MainApp />
-      <ToastContainer
-        position="top-right"
-        autoClose={3000}
-        hideProgressBar={false}
-        newestOnTop
-        closeOnClick
-        rtl={false}
-        pauseOnFocusLoss
-        draggable
-        pauseOnHover
-      />
+      <RouteToasts />
     </AuthProvider>
   )
 }
