@@ -1456,6 +1456,16 @@ export default function ReportDisplay({
                     : 'Issue evidence previews are generating in background. The report will auto-update.'}
                 </div>
               )}
+              {report.registration && report.registration.cross_confidence < 0.45 && (
+                <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                  <p className="font-medium">Issue locations are approximate for this comparison.</p>
+                  <p className="text-xs text-amber-700/90 mt-1">
+                    The design and implementation could not be aligned precisely
+                    {report.registration.degraded_reason ? ` (${report.registration.degraded_reason})` : ''}
+                    , so markers indicate the likely area rather than an exact spot. The differences themselves are unaffected.
+                  </p>
+                </div>
+              )}
               <div className="flex flex-col lg:flex-row lg:items-center gap-6 lg:gap-8">
                 {/* Left: Score Widget */}
                 <div className="flex items-center gap-4">
@@ -1955,6 +1965,7 @@ export default function ReportDisplay({
                   ignoredDifferenceIds={ignoredDifferenceIds}
                   onToggleIgnore={toggleIgnoreDifference}
                   targetLabel={targetLabel}
+                  registrationNote={report.registration?.degraded_reason ?? null}
                 />
               </div>
             </>

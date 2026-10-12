@@ -107,9 +107,50 @@ interface DiffViewerProps {
   ignoredDifferenceIds?: Set<string>
   onToggleIgnore?: (differenceId: string) => void
   targetLabel?: string
+  /** Why the geometry could not be trusted, shown on approximate locations. */
+  registrationNote?: string | null
 }
 
-export default function DiffViewer({ differences, activeFilter, onFilterChange, ignoredDifferenceIds, onToggleIgnore, targetLabel = 'Website' }: DiffViewerProps) {
+/**
+ * How confident we are about where an issue is, in words.
+ *
+ * This is deliberately visible rather than hidden: the engine now declines to draw
+ * a marker it does not trust, so the UI has to explain the absence instead of
+ * leaving an unexplained gap.
+ */
+const evidenceBadge = (
+  diff: Difference,
+): { label: string; className: string; title: string } | null => {
+  const confidence = diff.evidence_confidence
+  const pct = typeof confidence === 'number' ? ` (${Math.round(confidence * 100)}% confidence)` : ''
+
+  switch (diff.evidence_provenance) {
+    case 'diff_region':
+      return {
+        label: 'Pixel-verified location',
+        className: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        title: `Located by comparing the images directly${pct}`,
+      }
+    case 'approximate':
+      return {
+        label: 'Approximate location',
+        className: 'bg-amber-50 text-amber-700 border-amber-200',
+        title: `The design and implementation could not be aligned precisely, so this marker is a hint${pct}`,
+      }
+    case 'unavailable':
+      return {
+        label: 'Location unavailable',
+        className: 'bg-gray-100 text-gray-600 border-gray-200',
+        title: diff.evidence_skip_reason
+          ? `Could not place this issue: ${diff.evidence_skip_reason}`
+          : 'Could not determine where this issue is',
+      }
+    default:
+      return null
+  }
+}
+
+export default function DiffViewer({ differences, activeFilter, onFilterChange, ignoredDifferenceIds, onToggleIgnore, targetLabel = 'Website', registrationNote = null }: DiffViewerProps) {
   const [internalFilter, setInternalFilter] = useState<'all' | 'critical' | 'warning' | 'info' | 'ignored'>('all')
   const [typeFilter, setTypeFilter] = useState<string>('all')
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
@@ -489,39 +530,64 @@ export default function DiffViewer({ differences, activeFilter, onFilterChange, 
                     </div>
                   )}
 
-                  {(diff.figma_crop_image_url || diff.website_crop_image_url || diff.figma_marker_image_url || diff.website_marker_image_url) && (
+                  {(diff.figma_crop_image_url || diff.website_crop_image_url || diff.figma_marker_image_url || diff.website_marker_image_url || diff.evidence_provenance === 'unavailable') && (
                     <div className="bg-white rounded-lg p-3 border border-gray-200">
-                      <p className="text-xs font-semibold text-gray-600 mb-2 uppercase">Visual Evidence</p>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <div>
-                          <p className="text-xs text-gray-500 mb-1">Figma (marked)</p>
-                          {diff.figma_crop_image_url || diff.figma_marker_image_url ? (
-                            <a href={diff.figma_marker_image_url || diff.figma_crop_image_url} target="_blank" rel="noreferrer">
-                              <img
-                                src={diff.figma_crop_image_url || diff.figma_marker_image_url}
-                                alt="Figma issue preview"
-                                className="w-full max-h-52 object-contain rounded border border-gray-200 bg-gray-50"
-                              />
-                            </a>
-                          ) : (
-                            <div className="h-28 rounded border border-dashed border-gray-200 flex items-center justify-center text-xs text-gray-400">Not available</div>
-                          )}
-                        </div>
-                        <div>
-                          <p className="text-xs text-gray-500 mb-1">{targetLabel} (marked)</p>
-                          {diff.website_crop_image_url || diff.website_marker_image_url ? (
-                            <a href={diff.website_marker_image_url || diff.website_crop_image_url} target="_blank" rel="noreferrer">
-                              <img
-                                src={diff.website_crop_image_url || diff.website_marker_image_url}
-                                alt="Website issue preview"
-                                className="w-full max-h-52 object-contain rounded border border-gray-200 bg-gray-50"
-                              />
-                            </a>
-                          ) : (
-                            <div className="h-28 rounded border border-dashed border-gray-200 flex items-center justify-center text-xs text-gray-400">Not available</div>
-                          )}
-                        </div>
+                      <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
+                        <p className="text-xs font-semibold text-gray-600 uppercase">Visual Evidence</p>
+                        {(() => {
+                          const badge = evidenceBadge(diff)
+                          if (!badge) return null
+                          const title = diff.evidence_provenance === 'approximate' && registrationNote
+                            ? `${badge.title}. ${registrationNote}`
+                            : badge.title
+                          return (
+                            <span
+                              className={`text-[11px] px-2 py-0.5 rounded-full border ${badge.className}`}
+                              title={title}
+                            >
+                              {badge.label}
+                            </span>
+                          )
+                        })()}
                       </div>
+                      {diff.evidence_provenance === 'unavailable' ? (
+                        <div className="rounded border border-dashed border-gray-200 px-3 py-4 text-xs text-gray-500">
+                          We could not pinpoint this issue on the screenshots
+                          {diff.evidence_skip_reason ? `: ${diff.evidence_skip_reason}` : '.'}
+                          {' '}The difference itself is still valid — only its location is unknown.
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div>
+                            <p className="text-xs text-gray-500 mb-1">Figma (marked)</p>
+                            {diff.figma_crop_image_url || diff.figma_marker_image_url ? (
+                              <a href={diff.figma_marker_image_url || diff.figma_crop_image_url} target="_blank" rel="noreferrer">
+                                <img
+                                  src={diff.figma_crop_image_url || diff.figma_marker_image_url}
+                                  alt="Figma issue preview"
+                                  className="w-full max-h-52 object-contain rounded border border-gray-200 bg-gray-50"
+                                />
+                              </a>
+                            ) : (
+                              <div className="h-28 rounded border border-dashed border-gray-200 flex items-center justify-center text-xs text-gray-400">Not available</div>
+                            )}
+                          </div>
+                          <div>
+                            <p className="text-xs text-gray-500 mb-1">{targetLabel} (marked)</p>
+                            {diff.website_crop_image_url || diff.website_marker_image_url ? (
+                              <a href={diff.website_marker_image_url || diff.website_crop_image_url} target="_blank" rel="noreferrer">
+                                <img
+                                  src={diff.website_crop_image_url || diff.website_marker_image_url}
+                                  alt="Website issue preview"
+                                  className="w-full max-h-52 object-contain rounded border border-gray-200 bg-gray-50"
+                                />
+                              </a>
+                            ) : (
+                              <div className="h-28 rounded border border-dashed border-gray-200 flex items-center justify-center text-xs text-gray-400">Not available</div>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
