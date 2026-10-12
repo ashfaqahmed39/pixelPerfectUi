@@ -1,0 +1,1485 @@
+{
+  "_elapsed_ms": 17210,
+  "counts": {
+    "by_provenance": {
+      "unavailable": 53
+    },
+    "by_type": {
+      "color": 4,
+      "dimension": 12,
+      "extra_element": 2,
+      "layout": 2,
+      "missing_element": 4,
+      "spacing": 1,
+      "typography": 27,
+      "visual": 1
+    },
+    "critical": 20,
+    "info": 2,
+    "total": 53,
+    "warning": 31,
+    "with_website_crop": 52
+  },
+  "differences": [
+    {
+      "delta": "10.9%",
+      "description": "Font color mismatch",
+      "element_name": "Text: Asterisk",
+      "element_selector": "span.text-[#7F56D9] @(868,343)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 6,
+        "x": 927,
+        "y": 777
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "#7137fb",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "color",
+      "website_coordinates": {
+        "height": 20,
+        "width": 5,
+        "x": 868,
+        "y": 343
+      },
+      "website_image_coordinates": null,
+      "website_value": "rgb(127, 86, 217)"
+    },
+    {
+      "delta": "100",
+      "description": "Font weight mismatch",
+      "element_name": "Text: Text",
+      "element_selector": "a.font-extrabold.text-[#6941C6] @(1033,726)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 51,
+        "x": 1091,
+        "y": 1143
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "700.0",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "typography",
+      "website_coordinates": {
+        "height": 14,
+        "width": 51,
+        "x": 1033,
+        "y": 726
+      },
+      "website_image_coordinates": null,
+      "website_value": "800.0"
+    },
+    {
+      "delta": "100",
+      "description": "Font weight mismatch",
+      "element_name": "Text: Text",
+      "element_selector": "a.text-end.text-sm @(806,435)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 114,
+        "x": 1106,
+        "y": 867
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "700.0",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "typography",
+      "website_coordinates": {
+        "height": 20,
+        "width": 360,
+        "x": 806,
+        "y": 435
+      },
+      "website_image_coordinates": null,
+      "website_value": "800.0"
+    },
+    {
+      "delta": "12.3%",
+      "description": "Font color mismatch",
+      "element_name": "Text: Text",
+      "element_selector": "a.font-extrabold.text-[#6941C6] @(1033,726)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 51,
+        "x": 1091,
+        "y": 1143
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "#7137fb",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "color",
+      "website_coordinates": {
+        "height": 14,
+        "width": 51,
+        "x": 1033,
+        "y": 726
+      },
+      "website_image_coordinates": null,
+      "website_value": "rgb(105, 65, 198)"
+    },
+    {
+      "delta": "12.3%",
+      "description": "Font color mismatch",
+      "element_name": "Text: Text",
+      "element_selector": "a.text-end.text-sm @(806,435)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 114,
+        "x": 1106,
+        "y": 867
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "#7137fb",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "color",
+      "website_coordinates": {
+        "height": 20,
+        "width": 360,
+        "x": 806,
+        "y": 435
+      },
+      "website_image_coordinates": null,
+      "website_value": "rgb(105, 65, 198)"
+    },
+    {
+      "delta": "141.6%",
+      "description": "Text/content block width mismatch",
+      "element_name": "Text: Text",
+      "element_selector": "p.text-nv-tertiary-600.text-center @(806,723)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 149,
+        "x": 938,
+        "y": 1143
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "149.0px",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "dimension",
+      "website_coordinates": {
+        "height": 20,
+        "width": 360,
+        "x": 806,
+        "y": 723
+      },
+      "website_image_coordinates": null,
+      "website_value": "360.0px"
+    },
+    {
+      "delta": "16.0px",
+      "description": "Text-to-content spacing mismatch (layout-spacing)",
+      "element_name": "Text: Text",
+      "element_selector": "span.bg-nv-secondary.text-nv-tertiary-600 @(967,551)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 21,
+        "x": 1029,
+        "y": 975
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "0.0px",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "spacing",
+      "website_coordinates": {
+        "height": 20,
+        "width": 36,
+        "x": 967,
+        "y": 551
+      },
+      "website_image_coordinates": null,
+      "website_value": "16.0px"
+    },
+    {
+      "delta": "17.4%",
+      "description": "Icon color mismatch",
+      "element_name": "Icon: Icon",
+      "element_selector": "svg.lucide.lucide-eye-off @(1134,383)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 16,
+        "width": 16,
+        "x": 1215,
+        "y": 868
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "#6840c6",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "color",
+      "website_coordinates": {
+        "height": 16,
+        "width": 16,
+        "x": 1134,
+        "y": 383
+      },
+      "website_image_coordinates": null,
+      "website_value": "oklch(0.554 0.046 257.417)"
+    },
+    {
+      "delta": "2.7px",
+      "description": "Icon width mismatch",
+      "element_name": "Icon: Icon",
+      "element_selector": "svg @(322,934)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 10,
+        "width": 13,
+        "x": 382,
+        "y": 1300
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "13.3px",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "dimension",
+      "website_coordinates": {
+        "height": 16,
+        "width": 16,
+        "x": 322,
+        "y": 934
+      },
+      "website_image_coordinates": null,
+      "website_value": "16.0px"
+    },
+    {
+      "delta": "215.8%",
+      "description": "Text/content block width mismatch",
+      "element_name": "Text: Text",
+      "element_selector": "a.text-end.text-sm @(806,435)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 114,
+        "x": 1106,
+        "y": 867
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "114.0px",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "info",
+      "type": "dimension",
+      "website_coordinates": {
+        "height": 20,
+        "width": 360,
+        "x": 806,
+        "y": 435
+      },
+      "website_image_coordinates": null,
+      "website_value": "360.0px"
+    },
+    {
+      "delta": "30.0px",
+      "description": "Component height mismatch",
+      "element_name": "Input field",
+      "element_selector": "button.justify-center.whitespace-nowrap [text='Continue with Google']",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 70,
+        "width": 360,
+        "x": 860,
+        "y": 687
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "70.0px",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "dimension",
+      "website_coordinates": {
+        "height": 40,
+        "width": 360,
+        "x": 806,
+        "y": 603
+      },
+      "website_image_coordinates": null,
+      "website_value": "40.0px"
+    },
+    {
+      "delta": "30.0px",
+      "description": "Component height mismatch",
+      "element_name": "Input with label",
+      "element_selector": "button.justify-center.whitespace-nowrap [text='Continue with Linkedin']",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 70,
+        "width": 360,
+        "x": 860,
+        "y": 687
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "70.0px",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "dimension",
+      "website_coordinates": {
+        "height": 40,
+        "width": 360,
+        "x": 806,
+        "y": 659
+      },
+      "website_image_coordinates": null,
+      "website_value": "40.0px"
+    },
+    {
+      "delta": "34.0px",
+      "description": "Component height mismatch",
+      "element_name": "Text and supporting text",
+      "element_selector": "button.inline-flex.items-center [text='Sign in']",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 74,
+        "width": 360,
+        "x": 860,
+        "y": 589
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "74.0px",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "info",
+      "type": "dimension",
+      "website_coordinates": {
+        "height": 40,
+        "width": 360,
+        "x": 806,
+        "y": 479
+      },
+      "website_image_coordinates": null,
+      "website_value": "40.0px"
+    },
+    {
+      "delta": "453.8%",
+      "description": "Text/content block width mismatch",
+      "element_name": "Text: Label",
+      "element_selector": "label.flex.items-center @(806,343)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 65,
+        "x": 860,
+        "y": 777
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "65.0px",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "dimension",
+      "website_coordinates": {
+        "height": 20,
+        "width": 360,
+        "x": 806,
+        "y": 343
+      },
+      "website_image_coordinates": null,
+      "website_value": "360.0px"
+    },
+    {
+      "delta": "46.2%",
+      "description": "Icon glyph mismatch",
+      "element_name": "Icon: Icon",
+      "element_selector": "svg @(322,934)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 10,
+        "width": 13,
+        "x": 382,
+        "y": 1300
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "glyph shape",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "visual",
+      "website_coordinates": {
+        "height": 16,
+        "width": 16,
+        "x": 322,
+        "y": 934
+      },
+      "website_image_coordinates": null,
+      "website_value": "glyph shape"
+    },
+    {
+      "delta": "5.3px",
+      "description": "Icon height mismatch",
+      "element_name": "Icon: Icon",
+      "element_selector": "svg @(322,934)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 10,
+        "width": 13,
+        "x": 382,
+        "y": 1300
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "10.7px",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "dimension",
+      "website_coordinates": {
+        "height": 16,
+        "width": 16,
+        "x": 322,
+        "y": 934
+      },
+      "website_image_coordinates": null,
+      "website_value": "16.0px"
+    },
+    {
+      "delta": "55.4%",
+      "description": "Text/content block width mismatch",
+      "element_name": "Text: Supporting text",
+      "element_selector": "p.text-nv-tertiary-600.text-base @(905,203)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 24,
+        "width": 360,
+        "x": 860,
+        "y": 639
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "360.0px",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "dimension",
+      "website_coordinates": {
+        "height": 24,
+        "width": 160,
+        "x": 905,
+        "y": 203
+      },
+      "website_image_coordinates": null,
+      "website_value": "160.7px"
+    },
+    {
+      "delta": "57.1%",
+      "description": "Text/content block width mismatch",
+      "element_name": "Text: Text",
+      "element_selector": "h1.text-nv-primary.mb-2 @(908,159)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 38,
+        "width": 360,
+        "x": 860,
+        "y": 589
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "360.0px",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "dimension",
+      "website_coordinates": {
+        "height": 36,
+        "width": 154,
+        "x": 908,
+        "y": 159
+      },
+      "website_image_coordinates": null,
+      "website_value": "154.6px"
+    },
+    {
+      "delta": "6.00px",
+      "description": "Font size mismatch",
+      "element_name": "Text: Text",
+      "element_selector": "h1.text-nv-primary.mb-2 @(908,159)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 38,
+        "width": 360,
+        "x": 860,
+        "y": 589
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "30.00px",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "typography",
+      "website_coordinates": {
+        "height": 36,
+        "width": 154,
+        "x": 908,
+        "y": 159
+      },
+      "website_image_coordinates": null,
+      "website_value": "24.00px"
+    },
+    {
+      "delta": "6.00px",
+      "description": "Line-height mismatch",
+      "element_name": "Text: Text",
+      "element_selector": "h1.text-nv-primary.mb-2 @(908,159)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 38,
+        "width": 360,
+        "x": 860,
+        "y": 589
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "38.00px",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "typography",
+      "website_coordinates": {
+        "height": 36,
+        "width": 154,
+        "x": 908,
+        "y": 159
+      },
+      "website_image_coordinates": null,
+      "website_value": "32.00px"
+    },
+    {
+      "delta": "75.7%",
+      "description": "Text/content block width mismatch",
+      "element_name": "Text: Text",
+      "element_selector": "span.bg-nv-secondary.text-nv-tertiary-600 @(967,551)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 21,
+        "x": 1029,
+        "y": 975
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "21.0px",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "dimension",
+      "website_coordinates": {
+        "height": 20,
+        "width": 36,
+        "x": 967,
+        "y": 551
+      },
+      "website_image_coordinates": null,
+      "website_value": "36.9px"
+    },
+    {
+      "delta": "778.0%",
+      "description": "Text/content block width mismatch",
+      "element_name": "Text: Label",
+      "element_selector": "label.flex.items-center @(806,251)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 41,
+        "x": 860,
+        "y": 687
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "41.0px",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "dimension",
+      "website_coordinates": {
+        "height": 20,
+        "width": 360,
+        "x": 806,
+        "y": 251
+      },
+      "website_image_coordinates": null,
+      "website_value": "360.0px"
+    },
+    {
+      "delta": null,
+      "description": "Drop shadow mismatch",
+      "element_name": "Input field",
+      "element_selector": "button.justify-center.whitespace-nowrap [text='Continue with Google']",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 70,
+        "width": 360,
+        "x": 860,
+        "y": 687
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "absent",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "layout",
+      "website_coordinates": {
+        "height": 40,
+        "width": 360,
+        "x": 806,
+        "y": 603
+      },
+      "website_image_coordinates": null,
+      "website_value": "present"
+    },
+    {
+      "delta": null,
+      "description": "Drop shadow mismatch",
+      "element_name": "Input with label",
+      "element_selector": "button.justify-center.whitespace-nowrap [text='Continue with Linkedin']",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 70,
+        "width": 360,
+        "x": 860,
+        "y": 687
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "absent",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "layout",
+      "website_coordinates": {
+        "height": 40,
+        "width": 360,
+        "x": 806,
+        "y": 659
+      },
+      "website_image_coordinates": null,
+      "website_value": "present"
+    },
+    {
+      "delta": null,
+      "description": "Font family mismatch",
+      "element_name": "Heading: help@untitledui.com",
+      "element_selector": "p.text-nv-tertiary-600.text-sm @(346,932)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 123,
+        "x": 405,
+        "y": 1296
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Helvetica Neue",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "typography",
+      "website_coordinates": {
+        "height": 20,
+        "width": 121,
+        "x": 346,
+        "y": 932
+      },
+      "website_image_coordinates": null,
+      "website_value": "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\""
+    },
+    {
+      "delta": null,
+      "description": "Font family mismatch",
+      "element_name": "Text: Asterisk",
+      "element_selector": "span.text-[#7F56D9] @(841,251)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 6,
+        "x": 896,
+        "y": 687
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Helvetica Neue",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "typography",
+      "website_coordinates": {
+        "height": 20,
+        "width": 5,
+        "x": 841,
+        "y": 251
+      },
+      "website_image_coordinates": null,
+      "website_value": "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\""
+    },
+    {
+      "delta": null,
+      "description": "Font family mismatch",
+      "element_name": "Text: Asterisk",
+      "element_selector": "span.text-[#7F56D9] @(868,343)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 6,
+        "x": 927,
+        "y": 777
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Helvetica Neue",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "typography",
+      "website_coordinates": {
+        "height": 20,
+        "width": 5,
+        "x": 868,
+        "y": 343
+      },
+      "website_image_coordinates": null,
+      "website_value": "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\""
+    },
+    {
+      "delta": null,
+      "description": "Font family mismatch",
+      "element_name": "Text: Label",
+      "element_selector": "label.flex.items-center @(806,251)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 41,
+        "x": 860,
+        "y": 687
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Helvetica Neue",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "typography",
+      "website_coordinates": {
+        "height": 20,
+        "width": 360,
+        "x": 806,
+        "y": 251
+      },
+      "website_image_coordinates": null,
+      "website_value": "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\""
+    },
+    {
+      "delta": null,
+      "description": "Font family mismatch",
+      "element_name": "Text: Label",
+      "element_selector": "label.flex.items-center @(806,343)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 65,
+        "x": 860,
+        "y": 777
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Helvetica Neue",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "typography",
+      "website_coordinates": {
+        "height": 20,
+        "width": 360,
+        "x": 806,
+        "y": 343
+      },
+      "website_image_coordinates": null,
+      "website_value": "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\""
+    },
+    {
+      "delta": null,
+      "description": "Font family mismatch",
+      "element_name": "Text: Streamline hiring with a personalized all-in-one solution to find top talent faster",
+      "element_selector": "p.text-nv-primary.mb-4 @(72,152)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 56,
+        "width": 376,
+        "x": 152,
+        "y": 564
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Helvetica Neue",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "typography",
+      "website_coordinates": {
+        "height": 56,
+        "width": 396,
+        "x": 72,
+        "y": 152
+      },
+      "website_image_coordinates": null,
+      "website_value": "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\""
+    },
+    {
+      "delta": null,
+      "description": "Font family mismatch",
+      "element_name": "Text: Supporting text",
+      "element_selector": "p.text-nv-tertiary-600.text-base @(905,203)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 24,
+        "width": 360,
+        "x": 860,
+        "y": 639
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Helvetica Neue",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "typography",
+      "website_coordinates": {
+        "height": 24,
+        "width": 160,
+        "x": 905,
+        "y": 203
+      },
+      "website_image_coordinates": null,
+      "website_value": "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\""
+    },
+    {
+      "delta": null,
+      "description": "Font family mismatch",
+      "element_name": "Text: Text",
+      "element_selector": "a.font-extrabold.text-[#6941C6] @(1033,726)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 51,
+        "x": 1091,
+        "y": 1143
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Helvetica Neue",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "typography",
+      "website_coordinates": {
+        "height": 14,
+        "width": 51,
+        "x": 1033,
+        "y": 726
+      },
+      "website_image_coordinates": null,
+      "website_value": "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\""
+    },
+    {
+      "delta": null,
+      "description": "Font family mismatch",
+      "element_name": "Text: Text",
+      "element_selector": "a.text-end.text-sm @(806,435)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 114,
+        "x": 1106,
+        "y": 867
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Helvetica Neue",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "typography",
+      "website_coordinates": {
+        "height": 20,
+        "width": 360,
+        "x": 806,
+        "y": 435
+      },
+      "website_image_coordinates": null,
+      "website_value": "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\""
+    },
+    {
+      "delta": null,
+      "description": "Font family mismatch",
+      "element_name": "Text: Text",
+      "element_selector": "h1.text-nv-primary.mb-2 @(908,159)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 38,
+        "width": 360,
+        "x": 860,
+        "y": 589
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Helvetica Neue",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "typography",
+      "website_coordinates": {
+        "height": 36,
+        "width": 154,
+        "x": 908,
+        "y": 159
+      },
+      "website_image_coordinates": null,
+      "website_value": "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\""
+    },
+    {
+      "delta": null,
+      "description": "Font family mismatch",
+      "element_name": "Text: Text",
+      "element_selector": "p.text-nv-tertiary-600.text-center @(806,723)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 149,
+        "x": 938,
+        "y": 1143
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Helvetica Neue",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "typography",
+      "website_coordinates": {
+        "height": 20,
+        "width": 360,
+        "x": 806,
+        "y": 723
+      },
+      "website_image_coordinates": null,
+      "website_value": "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\""
+    },
+    {
+      "delta": null,
+      "description": "Font family mismatch",
+      "element_name": "Text: Text",
+      "element_selector": "span.bg-nv-secondary.text-nv-tertiary-600 @(967,551)",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 21,
+        "x": 1029,
+        "y": 975
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Helvetica Neue",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "typography",
+      "website_coordinates": {
+        "height": 20,
+        "width": 36,
+        "x": 967,
+        "y": 551
+      },
+      "website_image_coordinates": null,
+      "website_value": "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\""
+    },
+    {
+      "delta": null,
+      "description": "Heading text/content mismatch",
+      "element_name": "Text: Apply to job that fits you best",
+      "element_selector": null,
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 184,
+        "x": 258,
+        "y": 1070
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Apply to job that fits you best",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "typography",
+      "website_coordinates": null,
+      "website_image_coordinates": null,
+      "website_value": "Sign in"
+    },
+    {
+      "delta": null,
+      "description": "Heading text/content mismatch",
+      "element_name": "Text: Hire the best candidates",
+      "element_selector": null,
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 153,
+        "x": 231,
+        "y": 740
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Hire the best candidates",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "typography",
+      "website_coordinates": null,
+      "website_image_coordinates": null,
+      "website_value": "Good to see you again!"
+    },
+    {
+      "delta": null,
+      "description": "Heading text/content mismatch",
+      "element_name": "Text: Supporting text",
+      "element_selector": null,
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 320,
+        "x": 884,
+        "y": 887
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Save my login details for next time.",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "typography",
+      "website_coordinates": null,
+      "website_image_coordinates": null,
+      "website_value": "*"
+    },
+    {
+      "delta": null,
+      "description": "Heading text/content mismatch",
+      "element_name": "Text: Text",
+      "element_selector": null,
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 222,
+        "x": 884,
+        "y": 867
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Remember me",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "typography",
+      "website_coordinates": null,
+      "website_image_coordinates": null,
+      "website_value": "*"
+    },
+    {
+      "delta": null,
+      "description": "Heading text/content mismatch",
+      "element_name": "Text: Text",
+      "element_selector": null,
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 24,
+        "width": 101,
+        "x": -2850,
+        "y": 1617
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Sign in with X",
+      "has_figma_crop": false,
+      "has_website_crop": false,
+      "severity": "critical",
+      "type": "typography",
+      "website_coordinates": null,
+      "website_image_coordinates": null,
+      "website_value": "missing"
+    },
+    {
+      "delta": null,
+      "description": "Heading text/content mismatch",
+      "element_name": "Text: Text",
+      "element_selector": null,
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 24,
+        "width": 133,
+        "x": 991,
+        "y": 1141
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Sign up with Apple",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "typography",
+      "website_coordinates": null,
+      "website_image_coordinates": null,
+      "website_value": "OR"
+    },
+    {
+      "delta": null,
+      "description": "Heading text/content mismatch",
+      "element_name": "Text: Text",
+      "element_selector": null,
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 24,
+        "width": 139,
+        "x": 988,
+        "y": 1029
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Login with Google",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "typography",
+      "website_coordinates": null,
+      "website_image_coordinates": null,
+      "website_value": "OR"
+    },
+    {
+      "delta": null,
+      "description": "Heading text/content mismatch",
+      "element_name": "Text: Text",
+      "element_selector": null,
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 24,
+        "width": 149,
+        "x": 983,
+        "y": 1085
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Login with Linkedin",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "typography",
+      "website_coordinates": null,
+      "website_image_coordinates": null,
+      "website_value": "OR"
+    },
+    {
+      "delta": null,
+      "description": "Heading text/content mismatch",
+      "element_name": "Text: Text",
+      "element_selector": null,
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 24,
+        "width": 332,
+        "x": 874,
+        "y": 723
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Enter your email",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "typography",
+      "website_coordinates": null,
+      "website_image_coordinates": null,
+      "website_value": "Welcome back"
+    },
+    {
+      "delta": null,
+      "description": "Heading text/content mismatch",
+      "element_name": "Text: Text",
+      "element_selector": null,
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 24,
+        "width": 332,
+        "x": 874,
+        "y": 813
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "************",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "typography",
+      "website_coordinates": null,
+      "website_image_coordinates": null,
+      "website_value": "Good to see you again!"
+    },
+    {
+      "delta": null,
+      "description": "Heading text/content mismatch",
+      "element_name": "Text: Text",
+      "element_selector": null,
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 24,
+        "width": 43,
+        "x": 1018,
+        "y": 917
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "Login",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "critical",
+      "type": "typography",
+      "website_coordinates": null,
+      "website_image_coordinates": null,
+      "website_value": "*"
+    },
+    {
+      "delta": null,
+      "description": "Icon present in Figma but not found on website",
+      "element_name": "Icon: Circle",
+      "element_selector": "svg/icon",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 12,
+        "width": 12,
+        "x": 170,
+        "y": 518
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "present",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "missing_element",
+      "website_coordinates": null,
+      "website_image_coordinates": null,
+      "website_value": "missing"
+    },
+    {
+      "delta": null,
+      "description": "Icon present in Figma but not found on website",
+      "element_name": "Icon: Icon",
+      "element_selector": "svg/icon",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 16,
+        "width": 16,
+        "x": 1107,
+        "y": 868
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "present",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "missing_element",
+      "website_coordinates": null,
+      "website_image_coordinates": null,
+      "website_value": "missing"
+    },
+    {
+      "delta": null,
+      "description": "Icon present in Figma but not found on website",
+      "element_name": "Icon: Vector",
+      "element_selector": "svg/icon",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 11,
+        "width": 11,
+        "x": 964,
+        "y": 1038
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "present",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "missing_element",
+      "website_coordinates": null,
+      "website_image_coordinates": null,
+      "website_value": "missing"
+    },
+    {
+      "delta": null,
+      "description": "Text/content present in Figma but not found on website",
+      "element_name": "Text: Hint text",
+      "element_selector": null,
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": {
+        "height": 20,
+        "width": 320,
+        "x": 860,
+        "y": 763
+      },
+      "figma_image_coordinates": null,
+      "figma_value": "This is a hint text to help user.",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "missing_element",
+      "website_coordinates": null,
+      "website_image_coordinates": null,
+      "website_value": "missing"
+    },
+    {
+      "delta": null,
+      "description": "Website contains extra heading-like text not found in Figma",
+      "element_name": "Text: website-only",
+      "element_selector": "span.text-base.font-extrabold [text='Continue with Google']",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": null,
+      "figma_image_coordinates": null,
+      "figma_value": "missing",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "extra_element",
+      "website_coordinates": {
+        "height": 24,
+        "width": 166,
+        "x": 920,
+        "y": 611
+      },
+      "website_image_coordinates": null,
+      "website_value": "Continue with Google"
+    },
+    {
+      "delta": null,
+      "description": "Website contains extra heading-like text not found in Figma",
+      "element_name": "Text: website-only",
+      "element_selector": "span.text-base.font-extrabold [text='Continue with Linkedin']",
+      "evidence_confidence": 0.0,
+      "evidence_provenance": "unavailable",
+      "evidence_skip_reason": null,
+      "figma_coordinates": null,
+      "figma_image_coordinates": null,
+      "figma_value": "missing",
+      "has_figma_crop": true,
+      "has_website_crop": true,
+      "severity": "warning",
+      "type": "extra_element",
+      "website_coordinates": {
+        "height": 24,
+        "width": 177,
+        "x": 915,
+        "y": 667
+      },
+      "website_image_coordinates": null,
+      "website_value": "Continue with Linkedin"
+    }
+  ],
+  "engine_version": "v1",
+  "registration": null,
+  "report_mode": "detailed",
+  "scores": {
+    "match_score": 0.0,
+    "stage_0": 65.82,
+    "stage_1": 0.0
+  }
+}

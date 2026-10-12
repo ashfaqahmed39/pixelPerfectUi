@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pricing fixture</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, Arial, sans-serif; color: #111827; background: #fff; padding: 56px 48px; }
+  h1 { font-size: 36px; font-weight: 800; text-align: center; }
+  .sub { text-align: center; color: #6b7280; margin-top: 12px; font-size: 17px; }
+  .plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin-top: 48px; }
+  .plan { border: 1px solid #e5e7eb; border-radius: 14px; padding: 32px; display: flex; flex-direction: column; gap: 16px; }
+  .plan .name { font-size: 18px; font-weight: 700; color: #4f46e5; }
+  .plan .price { font-size: 40px; font-weight: 800; }
+  .plan .price span { font-size: 15px; font-weight: 500; color: #9ca3af; }
+  .plan ul { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+  .plan li { font-size: 14px; color: #374151; }
+  .plan button { height: 44px; border-radius: 8px; border: none; background: #4f46e5; color: #fff; font-weight: 600; font-size: 15px; }
+</style>
+</head>
+<body>
+  <h1 data-gt="title">Simple, transparent pricing</h1>
+  <p class="sub" data-gt="subtitle">Choose the plan that fits your team</p>
+  <div class="plans">
+    <div class="plan">
+      <div class="name" data-gt="p1-name">Starter</div>
+      <div class="price" data-gt="p1-price">$0<span>/mo</span></div>
+      <ul><li data-gt="p1-f1">Up to 3 projects</li><li data-gt="p1-f2">Community support</li></ul>
+      <button data-gt="p1-cta">Choose Starter</button>
+    </div>
+    <div class="plan">
+      <div class="name" data-gt="p2-name">Pro</div>
+      <div class="price" data-gt="p2-price">$29<span>/mo</span></div>
+      <ul><li data-gt="p2-f1">Unlimited projects</li><li data-gt="p2-f2">Priority support</li></ul>
+      <button data-gt="p2-cta">Choose Pro</button>
+    </div>
+    <div class="plan">
+      <div class="name" data-gt="p3-name">Enterprise</div>
+      <div class="price" data-gt="p3-price">$99<span>/mo</span></div>
+      <ul><li data-gt="p3-f1">SSO and audit logs</li><li data-gt="p3-f2">Dedicated manager</li></ul>
+      <button data-gt="p3-cta">Choose Enterprise</button>
+    </div>
+  </div>
+</body>
+</html>

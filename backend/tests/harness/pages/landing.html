@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Landing fixture</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, Arial, sans-serif; color: #111827; background: #fff; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 20px 48px; border-bottom: 1px solid #eee; }
+  .logo { font-size: 20px; font-weight: 800; color: #4f46e5; }
+  nav { display: flex; gap: 28px; }
+  nav a { font-size: 15px; color: #374151; text-decoration: none; font-weight: 500; }
+  .hero { padding: 80px 48px; text-align: center; background: #f9fafb; }
+  .hero h1 { font-size: 48px; font-weight: 800; max-width: 720px; margin: 0 auto; line-height: 1.1; }
+  .hero p { font-size: 20px; color: #6b7280; margin: 24px auto 0; max-width: 560px; }
+  .cta { margin-top: 32px; height: 52px; padding: 0 32px; background: #4f46e5; color: #fff; border: none; border-radius: 10px; font-size: 17px; font-weight: 600; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; padding: 64px 48px; }
+  .card { border: 1px solid #e5e7eb; border-radius: 12px; padding: 28px; }
+  .card h3 { font-size: 20px; font-weight: 700; }
+  .card p { margin-top: 10px; font-size: 15px; color: #6b7280; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="logo" data-gt="logo">Acme</div>
+    <nav>
+      <a data-gt="nav-features" href="#">Features</a>
+      <a data-gt="nav-pricing" href="#">Pricing</a>
+      <a data-gt="nav-about" href="#">About</a>
+    </nav>
+  </header>
+  <section class="hero">
+    <h1 data-gt="hero-title">Build faster with a platform your team will love</h1>
+    <p data-gt="hero-sub">Everything you need to ship product, in one place.</p>
+    <button class="cta" data-gt="hero-cta">Get started free</button>
+  </section>
+  <section class="cards">
+    <div class="card"><h3 data-gt="card1-title">Fast</h3><p data-gt="card1-body">Ship in minutes, not weeks.</p></div>
+    <div class="card"><h3 data-gt="card2-title">Secure</h3><p data-gt="card2-body">Enterprise-grade security built in.</p></div>
+    <div class="card"><h3 data-gt="card3-title">Scalable</h3><p data-gt="card3-body">Grows with your business.</p></div>
+  </section>
+</body>
+</html>
