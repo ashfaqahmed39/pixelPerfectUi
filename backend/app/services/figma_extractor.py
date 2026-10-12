@@ -914,6 +914,7 @@ class FigmaExtractor:
             "element_description": element_description,
             "component_properties": self._extract_component_properties(node),
             "bounds": self._extract_bounds(node),
+            "text_bounds": self._extract_text_bounds(node),
             "fills": self._extract_fills(node),
             "strokes": self._extract_strokes(node),
             "effects": self._extract_effects(node),
@@ -1000,6 +1001,36 @@ class FigmaExtractor:
                 "height": absolute_bounds.get("height", 0),
             }
         return None
+
+    def _extract_text_bounds(self, node: Dict) -> Optional[Dict]:
+        """Tight box around the glyphs a TEXT node actually renders.
+
+        A Figma TEXT layer's ``absoluteBoundingBox`` is its *text frame*, which for
+        auto-width-off layers is as wide as the designer dragged it (often the full
+        column, e.g. 320px) regardless of how short the string is.
+        ``absoluteRenderBounds`` is the inked area — the real glyph extent.
+
+        Comparing frame width against a browser's glyph width reported defects like
+        "320px vs 98px" on text that renders correctly. Only meaningful for TEXT.
+        """
+        if str(node.get("type") or "").upper() != "TEXT":
+            return None
+
+        render = node.get("absoluteRenderBounds")
+        if not isinstance(render, dict):
+            return None
+
+        width = render.get("width")
+        height = render.get("height")
+        if not width or not height:
+            return None
+
+        return {
+            "x": render.get("x", 0),
+            "y": render.get("y", 0),
+            "width": width,
+            "height": height,
+        }
 
     def _extract_fills(self, node: Dict) -> List[Dict]:
         """Extract fill information (colors, gradients, images)."""
@@ -1128,11 +1159,43 @@ class FigmaExtractor:
         else:
             return f"#{r_int:02x}{g_int:02x}{b_int:02x}"
 
+    # Below this a layer contributes nothing to the render.
+    _MIN_VISIBLE_OPACITY = 0.01
+
+    def _is_hidden_node(self, node: Dict) -> bool:
+        """True when a node does not render, so neither do its descendants.
+
+        Figma omits ``visible`` when a layer is shown, so only an explicit ``False``
+        means hidden. Same for ``opacity``: absent means fully opaque.
+
+        This matters because hidden layers are still returned by the API. A designer's
+        toggled-off frame ("Seamless PBX Integration…", alternate sign-in variants)
+        would otherwise be extracted, compared, and reported as content the website is
+        missing — when it is missing from the *design's own render* too, and never
+        appears in the exported PNG we compare against.
+        """
+        if node.get("visible") is False:
+            return True
+
+        opacity = node.get("opacity")
+        if opacity is not None:
+            try:
+                if float(opacity) <= self._MIN_VISIBLE_OPACITY:
+                    return True
+            except (TypeError, ValueError):
+                pass
+
+        return False
+
     def traverse_and_extract(
         self, node: Dict, depth: int = 0, max_depth: int = 10, parent_path: str = ""
     ) -> List[Dict]:
         """
         Recursively traverse Figma node tree and extract design tokens.
+
+        Hidden subtrees are skipped entirely: they are absent from the exported image,
+        so comparing them against the implementation can only produce phantom
+        "missing" findings.
 
         Args:
             node: Starting node
@@ -1144,6 +1207,14 @@ class FigmaExtractor:
             List of extracted design tokens for all nodes
         """
         if depth > max_depth:
+            return []
+
+        if self._is_hidden_node(node):
+            logger.debug(
+                "Skipping hidden Figma subtree: %s (%s)",
+                node.get("name"),
+                node.get("type"),
+            )
             return []
 
         tokens = []

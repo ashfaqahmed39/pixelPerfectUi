@@ -149,6 +149,7 @@ class AdminSystemConfigResponse(BaseModel):
     default_implementation_target: Literal["website", "app"] = "website"
     show_crop_screenshot_controls: bool = False
     show_crop_figma_status_bar_control: bool = False
+    comparison_engine_v2: bool = False
 
 
 class AdminSystemConfigUpdateRequest(BaseModel):
@@ -161,6 +162,9 @@ class AdminSystemConfigUpdateRequest(BaseModel):
     default_implementation_target: Literal["website", "app"] = "website"
     show_crop_screenshot_controls: bool = False
     show_crop_figma_status_bar_control: bool = False
+    # None means "leave as configured" so an admin client that predates this field
+    # cannot silently switch the engine off.
+    comparison_engine_v2: Optional[bool] = None
 
 
 class ComparisonFormDefaultsResponse(BaseModel):

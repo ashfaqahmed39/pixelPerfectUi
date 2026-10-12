@@ -4,7 +4,7 @@ import logging
 import asyncio
 import time
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Set
 import json
 import shutil
 import threading
@@ -382,20 +382,35 @@ def _handle_cancelled_job(job_id: str, user_id: Optional[str], message: str = "C
         _pending_selector_requests.pop(job_id, None)
 
 
-def _run_visual_enrichment_background(
+def _run_enrichment_background(
     job_id: str,
     report: DiffReport,
     figma_data: Dict,
     website_data: Dict,
     output_dir: Path,
     options: Dict,
+    stages: Set[str],
 ):
-    """Run heavy visual analysis asynchronously and update report when done."""
+    """Run the heavy post-report stages on a background thread.
+
+    One function for both the visual stage and issue previews. They were previously
+    two near-identical functions differing only in which comparator method they
+    called -- and each duplicated ~60 lines of report generation, history persistence
+    and error handling, which is two places for those to drift apart.
+
+    Both stages reuse the ``Registration`` pinned onto the report by the synchronous
+    pass, so the geometry here is the same geometry the coordinates were computed
+    from. That is the fix for the original defect: the transform is derived once.
+    """
+    run_visual = "visual" in stages
+    run_previews = "previews" in stages
+    stage_label = "+".join(sorted(stages)) or "none"
+
     try:
         enrichment_start = time.perf_counter()
         _ensure_job_not_cancelled(job_id)
         if job_storage.is_cancelled(job_id):
-            logger.info("Skipping visual enrichment for cancelled job %s", job_id)
+            logger.info("Skipping %s enrichment for cancelled job %s", stage_label, job_id)
             return
 
         comparator = UIComparator(
@@ -404,33 +419,42 @@ def _run_visual_enrichment_background(
             dimension_tolerance=options.get("tolerance", {}).get("dimension", settings.SPACING_TOLERANCE)
         )
 
-        visual_compare_start = time.perf_counter()
-        enriched_report = comparator.enrich_report_with_visual(
-            report=report,
-            figma_data=figma_data,
-            website_data=website_data,
-            output_dir=output_dir,
-            job_id=job_id,
-        )
-        enriched_report = _use_visual_score_for_app_report(enriched_report)
-        logger.info(
-            "VisualEnrichmentTiming stage=enrich_report_with_visual elapsed_ms=%d job_id=%s",
-            int((time.perf_counter() - visual_compare_start) * 1000),
-            job_id,
-        )
+        enriched_report = report
 
-        if job_storage.is_cancelled(job_id):
-            logger.info("Discarding visual enrichment result for cancelled job %s", job_id)
-            return
+        if run_visual:
+            visual_compare_start = time.perf_counter()
+            enriched_report = comparator.enrich_report_with_visual(
+                report=enriched_report,
+                figma_data=figma_data,
+                website_data=website_data,
+                output_dir=output_dir,
+                job_id=job_id,
+            )
+            enriched_report = _use_visual_score_for_app_report(enriched_report)
+            logger.info(
+                "EnrichmentTiming stage=enrich_report_with_visual elapsed_ms=%d job_id=%s",
+                int((time.perf_counter() - visual_compare_start) * 1000),
+                job_id,
+            )
 
-        if getattr(enriched_report, "issue_preview_processing", False):
-            logger.info("Starting issue preview enrichment after visual stage for job %s", job_id)
-            try:
-                # Persist processing state so frontend can keep polling.
-                job_storage.set_result(job_id, enriched_report)
-            except Exception:
-                logger.warning("Failed to persist issue preview processing state for job %s", job_id)
+            if job_storage.is_cancelled(job_id):
+                logger.info("Discarding visual enrichment result for cancelled job %s", job_id)
+                return
 
+            # The visual stage relocates differences onto pixel-measured regions, so
+            # previews must run after it to pick up the better boxes.
+            if getattr(enriched_report, "issue_preview_processing", False):
+                run_previews = True
+                try:
+                    # Publish the intermediate state so the client keeps polling.
+                    job_storage.set_result(job_id, enriched_report)
+                except Exception:
+                    logger.warning(
+                        "Failed to persist issue preview processing state for job %s", job_id
+                    )
+
+        if run_previews:
+            _ensure_job_not_cancelled(job_id)
             preview_start = time.perf_counter()
             enriched_report = comparator.enrich_report_with_issue_previews(
                 report=enriched_report,
@@ -441,7 +465,7 @@ def _run_visual_enrichment_background(
             )
             enriched_report = _use_visual_score_for_app_report(enriched_report)
             logger.info(
-                "VisualEnrichmentTiming stage=issue_preview_enrichment elapsed_ms=%d job_id=%s",
+                "EnrichmentTiming stage=issue_preview_enrichment elapsed_ms=%d job_id=%s",
                 int((time.perf_counter() - preview_start) * 1000),
                 job_id,
             )
@@ -452,7 +476,7 @@ def _run_visual_enrichment_background(
         json_report_start = time.perf_counter()
         report_generator.generate_json_report(enriched_report, json_report_path)
         logger.info(
-            "VisualEnrichmentTiming stage=generate_json_report elapsed_ms=%d job_id=%s",
+            "EnrichmentTiming stage=generate_json_report elapsed_ms=%d job_id=%s",
             int((time.perf_counter() - json_report_start) * 1000),
             job_id,
         )
@@ -466,7 +490,7 @@ def _run_visual_enrichment_background(
             report_generator.generate_html_report(enriched_report, html_report_path, comparison_number=comparison_number)
             enriched_report.report_html_url = f"/static/{job_id}/report.html"
             logger.info(
-                "VisualEnrichmentTiming stage=generate_html_report elapsed_ms=%d job_id=%s",
+                "EnrichmentTiming stage=generate_html_report elapsed_ms=%d job_id=%s",
                 int((time.perf_counter() - html_report_start) * 1000),
                 job_id,
             )
@@ -478,7 +502,7 @@ def _run_visual_enrichment_background(
                 report_dict = json.loads(enriched_report.json())
                 report_dict = _attach_run_context(report_dict, options)
                 logger.info(
-                    "VisualEnrichmentTiming stage=serialize_report_json elapsed_ms=%d job_id=%s",
+                    "EnrichmentTiming stage=serialize_report_json elapsed_ms=%d job_id=%s",
                     int((time.perf_counter() - report_serialize_start) * 1000),
                     job_id,
                 )
@@ -500,7 +524,7 @@ def _run_visual_enrichment_background(
             report_json=report_dict,
         )
         logger.info(
-            "VisualEnrichmentTiming stage=update_history_db elapsed_ms=%d job_id=%s",
+            "EnrichmentTiming stage=update_history_db elapsed_ms=%d job_id=%s",
             int((time.perf_counter() - history_update_start) * 1000),
             job_id,
         )
@@ -508,106 +532,32 @@ def _run_visual_enrichment_background(
         set_result_start = time.perf_counter()
         job_storage.set_result(job_id, enriched_report)
         logger.info(
-            "VisualEnrichmentTiming stage=job_storage_set_result elapsed_ms=%d job_id=%s",
+            "EnrichmentTiming stage=job_storage_set_result elapsed_ms=%d job_id=%s",
             int((time.perf_counter() - set_result_start) * 1000),
             job_id,
         )
         logger.info(
-            "VisualEnrichmentTiming stage=total elapsed_ms=%d job_id=%s",
+            "EnrichmentTiming stage=total stages=%s elapsed_ms=%d job_id=%s",
+            stage_label,
             int((time.perf_counter() - enrichment_start) * 1000),
             job_id,
         )
-        logger.info("Visual enrichment completed for job %s", job_id)
+        logger.info("Enrichment (%s) completed for job %s", stage_label, job_id)
 
     except Exception as e:
-        logger.error("Visual enrichment failed for job %s: %s", job_id, e, exc_info=True)
+        logger.error(
+            "Enrichment (%s) failed for job %s: %s", stage_label, job_id, e, exc_info=True
+        )
         try:
-            report.visual_processing = False
-            report.visual_status = "failed"
+            if run_visual:
+                report.visual_processing = False
+                report.visual_status = "failed"
+            if run_previews:
+                report.issue_preview_processing = False
+                report.issue_preview_status = "failed"
             job_storage.set_result(job_id, report)
         except Exception:
-            logger.warning("Failed to persist visual enrichment failure state for job %s", job_id)
-
-
-def _run_issue_preview_enrichment_background(
-    job_id: str,
-    report: DiffReport,
-    figma_data: Dict,
-    website_data: Dict,
-    output_dir: Path,
-    options: Dict,
-):
-    """Run issue preview generation asynchronously and update report when done."""
-    try:
-        _ensure_job_not_cancelled(job_id)
-        if job_storage.is_cancelled(job_id):
-            logger.info("Skipping issue preview enrichment for cancelled job %s", job_id)
-            return
-
-        comparator = UIComparator(
-            color_tolerance=options.get("tolerance", {}).get("color", settings.COLOR_TOLERANCE),
-            spacing_tolerance=options.get("tolerance", {}).get("spacing", settings.SPACING_TOLERANCE),
-            dimension_tolerance=options.get("tolerance", {}).get("dimension", settings.SPACING_TOLERANCE)
-        )
-
-        preview_start = time.perf_counter()
-        enriched_report = comparator.enrich_report_with_issue_previews(
-            report=report,
-            figma_data=figma_data,
-            website_data=website_data,
-            output_dir=output_dir,
-            job_id=job_id,
-        )
-        enriched_report = _use_visual_score_for_app_report(enriched_report)
-        logger.info(
-            "IssuePreviewTiming stage=issue_preview_enrichment elapsed_ms=%d job_id=%s",
-            int((time.perf_counter() - preview_start) * 1000),
-            job_id,
-        )
-
-        report_generator = ReportGenerator()
-        json_report_path = output_dir / "report.json"
-        report_generator.generate_json_report(enriched_report, json_report_path)
-
-        if options.get("generate_html_report", True):
-            html_report_path = output_dir / "report.html"
-            comparison_data = history_db.get_comparison(job_id)
-            comparison_number = comparison_data.get('comparison_number') if comparison_data else None
-            report_generator.generate_html_report(enriched_report, html_report_path, comparison_number=comparison_number)
-            enriched_report.report_html_url = f"/static/{job_id}/report.html"
-
-        report_dict = None
-        if hasattr(enriched_report, 'dict'):
-            try:
-                report_dict = json.loads(enriched_report.json())
-                report_dict = _attach_run_context(report_dict, options)
-            except Exception as e:
-                logger.warning(f"Failed to serialize issue-preview-enriched report to JSON: {e}")
-
-        history_db.update_comparison_result(
-            job_id=job_id,
-            match_score=enriched_report.summary.match_score,
-            total_differences=enriched_report.summary.total_differences,
-            critical_count=enriched_report.summary.critical,
-            warning_count=enriched_report.summary.warnings,
-            info_count=enriched_report.summary.info,
-            status="completed",
-            figma_screenshot_url=enriched_report.figma_screenshot_url,
-            website_screenshot_url=enriched_report.website_screenshot_url,
-            visual_diff_url=enriched_report.visual_diff_url,
-            report_json=report_dict,
-        )
-
-        job_storage.set_result(job_id, enriched_report)
-        logger.info("Issue preview enrichment completed for job %s", job_id)
-    except Exception as e:
-        logger.error("Issue preview enrichment failed for job %s: %s", job_id, e, exc_info=True)
-        try:
-            report.issue_preview_processing = False
-            report.issue_preview_status = "failed"
-            job_storage.set_result(job_id, report)
-        except Exception:
-            logger.warning("Failed to persist issue preview failure state for job %s", job_id)
+            logger.warning("Failed to persist enrichment failure state for job %s", job_id)
 
 
 def _extract_figma_viewport(figma_data: Dict) -> Optional[Dict]:
@@ -1057,16 +1007,16 @@ async def process_comparison_job(
             logger.info("Job %s cancelled before visual enrichment start", job_id)
             return
 
+        enrichment_stages: Set[str] = set()
         if should_run_visual_enrichment:
+            enrichment_stages.add("visual")
+        if should_run_issue_preview_enrichment:
+            enrichment_stages.add("previews")
+
+        if enrichment_stages:
             threading.Thread(
-                target=_run_visual_enrichment_background,
-                args=(job_id, report, figma_data, website_data, output_dir, options),
-                daemon=True,
-            ).start()
-        elif should_run_issue_preview_enrichment:
-            threading.Thread(
-                target=_run_issue_preview_enrichment_background,
-                args=(job_id, report, figma_data, website_data, output_dir, options),
+                target=_run_enrichment_background,
+                args=(job_id, report, figma_data, website_data, output_dir, options, enrichment_stages),
                 daemon=True,
             ).start()
         

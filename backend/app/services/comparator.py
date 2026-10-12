@@ -15,6 +15,17 @@ from ..models.schemas import (
 )
 from ..config import get_settings
 from .system_config_service import system_config_service
+from . import evidence as evidence_module
+from . import diff_pipeline
+from .geometry import Box
+from .registration import (
+    Registration,
+    anchors_from_text_matches,
+    build_figma_mapping,
+    build_website_mapping,
+    degraded_registration,
+    register,
+)
 from ..utils.color_utils import ColorAnalyzer, parse_css_color, hex_to_rgb
 from ..utils.layout_utils import LayoutAnalyzer, compare_dimensions, calculate_spacing
 from ..utils.image_utils import create_visual_diff, calculate_similarity
@@ -59,6 +70,107 @@ class UIComparator:
             self.max_issue_previews = 80
         self.min_detail_match_confidence = 0.55
         self.min_dimension_confidence = 0.62
+        # A nearby website text must share this much similarity before we call it the
+        # counterpart of a Figma text. Below it, "Login" gets paired with a
+        # neighbouring "Email" and reported as a content change that never happened.
+        self.min_nearby_text_similarity = 0.45
+        # Pinned by compare(); consumed by the icon glyph gate, the coordinate
+        # post-pass and evidence rendering so all three agree on one transform.
+        self._registration: Optional[Registration] = None
+
+    # --- Registration ---------------------------------------------------------
+
+    def _image_size(self, path: Optional[Path]) -> Tuple[int, int]:
+        """Read image dimensions without decoding pixel data."""
+        if path is None or not path.exists():
+            return (0, 0)
+        try:
+            with Image.open(path) as img:
+                return (img.width, img.height)
+        except Exception as exc:
+            logger.warning("Could not read image size for %s: %s", path, exc)
+            return (0, 0)
+
+    def _build_registration(
+        self,
+        figma_data: Dict,
+        website_data: Dict,
+        text_matches: Optional[List[Dict[str, Any]]] = None,
+    ) -> Registration:
+        """Establish the coordinate relationship before any comparison runs.
+
+        Cheap by design: the analytic mappings are arithmetic over metadata the
+        extractors already reported, the anchors are text matches stage-0 already
+        computed, and image dimensions are read from PNG headers without decoding.
+        """
+        figma_size = self._image_size(evidence_module.resolve_figma_image_path(figma_data))
+        website_size = self._image_size(evidence_module.resolve_website_image_path(website_data))
+
+        figma_mapping = build_figma_mapping(figma_data, *figma_size)
+        website_mapping = build_website_mapping(website_data, *website_size)
+        anchors = anchors_from_text_matches(text_matches or [], figma_mapping, website_mapping)
+
+        return register(
+            figma_mapping,
+            website_mapping,
+            anchors,
+            min_anchors=settings.REGISTRATION_MIN_ANCHORS,
+            inlier_px=settings.REGISTRATION_INLIER_PX,
+            max_anisotropy=settings.REGISTRATION_MAX_ANISOTROPY,
+            min_confidence=settings.REGISTRATION_MIN_CONFIDENCE,
+        )
+
+    @property
+    def registration(self) -> Registration:
+        """The active registration, or a refusing one if none was established."""
+        if self._registration is None:
+            return degraded_registration(reason="registration not established")
+        return self._registration
+
+    def _figma_image_box(self, bounds: Optional[Dict[str, Any]]) -> Optional[Box]:
+        return self.registration.figma_box(bounds)
+
+    def _website_image_box(self, bounds: Optional[Dict[str, Any]]) -> Optional[Box]:
+        return self.registration.website_box(bounds)
+
+    def _attach_registered_coordinates(self, differences: List[Difference]) -> List[Difference]:
+        """Map every difference's source-space box into image pixels, once.
+
+        A single post-pass instead of touching all 57 ``_coords_from_bounds`` call
+        sites: raw bounds stay the semantic layer's currency, and image-space
+        coordinates become a derived view of them.
+
+        Each side is mapped ONLY through its own source field. ``diff.coordinates``
+        is deliberately not used as a cross-side fallback: it mirrors whichever side
+        is the anchor, so a Figma-only diff (website "missing") carries Figma *canvas*
+        coordinates there. Feeding those through the website ``css->image`` transform
+        produced boxes tens of thousands of pixels off — the misplaced crops. A diff
+        with no box on a side simply gets no image coordinates for that side.
+        """
+        reg = self.registration
+        for diff in differences:
+            fig_box = reg.figma_box(diff.figma_coordinates)
+            web_box = reg.website_box(diff.website_coordinates)
+
+            diff.figma_image_coordinates = fig_box.to_int_dict() if fig_box is not None else None
+            diff.website_image_coordinates = web_box.to_int_dict() if web_box is not None else None
+
+            if fig_box is None and web_box is None:
+                diff.evidence_provenance = "unavailable"
+                diff.evidence_confidence = 0.0
+                diff.evidence_skip_reason = reg.degraded_reason or "no source coordinates"
+                continue
+
+            confidence = min(reg.figma.confidence, reg.website.confidence)
+            if reg.cross is not None:
+                confidence = max(confidence, reg.cross_confidence)
+            diff.evidence_provenance = (
+                "registered_dom" if confidence >= 0.75 else "approximate"
+            )
+            diff.evidence_confidence = round(confidence, 4)
+            diff.evidence_skip_reason = None
+
+        return differences
     
     def _run_visual_comparison(
         self,
@@ -156,6 +268,11 @@ class UIComparator:
             }
 
         if not stage0["passed"] and stage0.get("should_early_exit", True):
+            # Even on early exit, pin the geometry: the report is persisted and the
+            # enrichment threads read it back rather than deriving their own.
+            self._registration = self._build_registration(
+                figma_data, website_data, stage0.get("text_matches")
+            )
             target_label = "app" if str(website_data.get("metadata", {}).get("implementation_target", "website")).lower() == "app" else "website"
             blocking_issue = Difference(
                 id=str(uuid.uuid4()),
@@ -203,6 +320,8 @@ class UIComparator:
                 },
                 decision_trace=stage0.get("decision_trace", {}),
                 overall_match_score=summary.match_score,
+                registration=self.registration.to_dict(),
+                engine_version="align-v1",
             )
             return report
 
@@ -227,6 +346,14 @@ class UIComparator:
             )
 
         component_mode = self._is_component_mode(website_data)
+
+        # Establish geometry BEFORE stage 1. The icon glyph gate crops both images
+        # by these coordinates, so without this it compares unrelated patches.
+        self._registration = self._build_registration(
+            figma_data,
+            website_data,
+            stage0.get("text_matches"),
+        )
 
         detailed_text_diffs, matched_pairs = self._compare_text_content_and_styles(
             figma_data,
@@ -267,6 +394,9 @@ class UIComparator:
                 differences.extend(fallback_structural)
 
         differences = self._deduplicate_differences(differences)
+        # Map every difference's source-space box into image pixels once, here,
+        # rather than at 57 construction sites.
+        differences = self._attach_registered_coordinates(differences)
         content_differences = [d for d in differences if d.type in {DifferenceType.TYPOGRAPHY, DifferenceType.SPACING}]
         style_differences = [d for d in differences if d.type in {DifferenceType.COLOR, DifferenceType.DIMENSION, DifferenceType.LAYOUT}]
         
@@ -321,11 +451,29 @@ class UIComparator:
             },
             decision_trace=stage0.get("decision_trace", {}),
             overall_match_score=summary.match_score,
+            registration=self.registration.to_dict(),
+            engine_version="align-v1",
         )
-        
+
         logger.info(f"Comparison complete. Found {summary.total_differences} differences.")
-        
+
         return report
+
+    def adopt_registration(self, report: DiffReport) -> Registration:
+        """Reuse the registration the synchronous pass pinned onto the report.
+
+        The background enrichment threads construct a fresh ``UIComparator``. Without
+        this they would each re-derive the geometry from scratch -- which is how the
+        original bug produced three mutually-inconsistent transforms for one job.
+        """
+        if isinstance(report.registration, dict) and report.registration:
+            try:
+                self._registration = Registration.from_dict(report.registration)
+                return self._registration
+            except Exception as exc:
+                logger.warning("Could not restore pinned registration: %s", exc)
+        self._registration = degraded_registration(reason="no pinned registration on report")
+        return self._registration
 
     def enrich_report_with_visual(
         self,
@@ -335,16 +483,50 @@ class UIComparator:
         output_dir: Path,
         job_id: str,
     ) -> DiffReport:
-        """Update an existing structural report with visual comparison artifacts."""
-        visual_diff_url, similarity_scores, visual_diffs = self._run_visual_comparison(
+        """Update an existing structural report with visual comparison artifacts.
+
+        Two things happen here, in this order:
+
+        1. The side-by-side artifact and the similarity score, which feed the report
+           header and the match percentage.
+        2. The region stage, which is what actually locates visual problems. It
+           replaces the old ``_create_visual_differences``, whose output was a single
+           "SSIM is 87%" entry with no coordinates -- true, and useless to act on.
+        """
+        registration = self.adopt_registration(report)
+        visual_diff_url, similarity_scores, _legacy_visual_diffs = self._run_visual_comparison(
             figma_data,
             website_data,
             output_dir,
             job_id,
         )
 
-        non_visual_differences = [d for d in report.differences if d.type != DifferenceType.VISUAL]
-        merged_differences = [*non_visual_differences, *visual_diffs]
+        # Structural findings survive; visual ones are re-derived from pixels below.
+        report.differences = [d for d in report.differences if d.type != DifferenceType.VISUAL]
+
+        stage = diff_pipeline.run_visual_stage(
+            report=report,
+            figma_data=figma_data,
+            website_data=website_data,
+            registration=registration,
+            output_dir=Path(output_dir),
+            job_id=job_id,
+            text_boxes=self._text_boxes_in_figma_image_space(figma_data),
+        )
+
+        if stage.ran:
+            diff_pipeline.apply_to_report(report, stage)
+            merged_differences = self._deduplicate_differences(report.differences)
+        else:
+            # No usable mask: fall back to the scalar visual signal rather than
+            # silently reporting nothing at all.
+            logger.info("VisualStage skipped (%s); using scalar visual signal", stage.skipped_reason)
+            merged_differences = self._deduplicate_differences(
+                [*report.differences, *_legacy_visual_diffs]
+            )
+
+        merged_differences = self._attach_registered_coordinates(merged_differences)
+
         summary = self._calculate_summary(
             merged_differences,
             similarity_scores,
@@ -361,6 +543,16 @@ class UIComparator:
         report.overall_match_score = summary.match_score
         return report
 
+    def _text_boxes_in_figma_image_space(self, figma_data: Dict) -> List[Box]:
+        """Figma text bounds in exported-PNG pixels, for the region text signal."""
+        transform = self.registration.figma.transform
+        boxes: List[Box] = []
+        for block in self._extract_figma_text_blocks(figma_data):
+            box = Box.from_bounds(block.get("bounds"))
+            if box is not None:
+                boxes.append(transform.apply_box(box))
+        return boxes
+
     def enrich_report_with_issue_previews(
         self,
         report: DiffReport,
@@ -369,6 +561,7 @@ class UIComparator:
         output_dir: Path,
         job_id: str,
     ) -> DiffReport:
+        self.adopt_registration(report)
         report.issue_preview_processing = True
         report.issue_preview_status = "processing"
         report.differences = self._attach_issue_previews(
@@ -403,7 +596,12 @@ class UIComparator:
     def _evaluate_basic_match(self, figma_data: Dict, website_data: Dict) -> Dict[str, Any]:
         figma_texts = self._extract_figma_text_blocks(figma_data)
         website_texts = self._extract_website_text_blocks(website_data)
-        text_matches = self._match_text_blocks(figma_texts, website_texts)
+        text_matches = self._match_text_blocks(
+            figma_texts,
+            website_texts,
+            figma_frame=self._figma_canvas_frame(figma_data, figma_texts),
+            website_frame=self._website_canvas_frame(website_data, website_texts),
+        )
 
         text_overlap = self._calculate_text_overlap_ratio(figma_texts, website_texts)
         matched_ratio = (len(text_matches) / len(figma_texts)) if figma_texts else 0.0
@@ -444,6 +642,7 @@ class UIComparator:
                     "matched_ratio": round(matched_ratio, 4),
                     "text_overlap_ratio": round(text_overlap, 4),
                 },
+                "text_matches": text_matches,
                 "decision_trace": {
                     "signals": {
                         "layout_signal": round(layout_signal, 4),
@@ -548,6 +747,9 @@ class UIComparator:
                 "matched_ratio": round(matched_ratio, 4),
                 "text_overlap_ratio": round(text_overlap, 4),
             },
+            # Returned so registration can reuse these correspondences as anchors
+            # instead of running a third matching pass.
+            "text_matches": text_matches,
             "decision_trace": {
                 "signals": {
                     "layout_signal": round(layout_signal, 4),
@@ -595,9 +797,22 @@ class UIComparator:
             if not text:
                 continue
             bounds = token.get("bounds") or {}
+            # Compare glyph box to glyph box. A Figma TEXT layer's frame is as wide as
+            # the designer dragged it; `text_bounds` (absoluteRenderBounds) is the
+            # inked area. Measuring a frame against a browser glyph box reported
+            # defects like "320px vs 98px" on text that renders correctly.
+            text_bounds = token.get("text_bounds") or {}
+            comparable_bounds = bounds
+            has_glyph_bounds = (
+                text_bounds.get("width", 0) > 0 and text_bounds.get("height", 0) > 0
+            )
+            if has_glyph_bounds:
+                comparable_bounds = text_bounds
             blocks.append({
                 "text": text,
-                "bounds": bounds,
+                "bounds": comparable_bounds,
+                "frame_bounds": bounds,
+                "glyph_bounds": has_glyph_bounds,
                 "typography": typography,
                 "layout": token.get("layout") or {},
                 "fills": token.get("fills") or [],
@@ -606,6 +821,31 @@ class UIComparator:
                 "name": token.get("element_description") or token.get("name"),
             })
         return blocks
+
+    # Inline tags that merely style part of a text run rather than starting a new one.
+    # <a> is excluded: a link inside a sentence carries its own colour and is authored
+    # as its own layer.
+    INLINE_STYLE_TAGS = frozenset(
+        {"span", "strong", "em", "b", "i", "u", "small", "mark", "code", "sub", "sup"}
+    )
+
+    def _is_self_contained_text_run(self, node: Dict[str, Any]) -> bool:
+        """True when every descendant only styles parts of this element's own text run.
+
+        A logo written ``<span>Kothon <span>AI Suite</span></span>`` is ONE text run.
+        Figma authors it as a single TEXT layer with mixed fills, so splitting it into
+        parent-direct ("Kothon") plus child ("AI Suite") blocks makes the website
+        disagree with the design in two ways at once: the parent's glyph width is
+        measured short, and the child is reported as text the design never had.
+        """
+        for child in node.get("children") or []:
+            if not isinstance(child, dict):
+                continue
+            if str(child.get("tagName") or "").lower() not in self.INLINE_STYLE_TAGS:
+                return False
+            if not self._is_self_contained_text_run(child):
+                return False
+        return True
 
     def _extract_website_text_blocks(self, website_data: Dict) -> List[Dict[str, Any]]:
         root = website_data.get("dom_structure") or {}
@@ -619,6 +859,35 @@ class UIComparator:
             bounds = node.get("bounds") or {}
             styles = node.get("styles") or {}
             children = [child for child in (node.get("children") or []) if isinstance(child, dict)]
+            direct_bounds = node.get("textBounds") or {}
+            full_bounds = node.get("fullTextBounds") or {}
+
+            # A self-contained inline run is one text element, however many styling
+            # spans it is built from. Emit it whole and stop descending.
+            if (
+                full_text
+                and children
+                and self._is_self_contained_text_run(node)
+                and full_bounds.get("width", 0) > 0
+            ):
+                effective_color, color_samples = self._compute_effective_text_color(node)
+                out.append({
+                    "text": full_text,
+                    "full_text": full_text,
+                    "bounds": full_bounds,
+                    "layout_bounds": bounds,
+                    "glyph_bounds": True,
+                    "styles": styles,
+                    "effective_color": effective_color,
+                    "text_color_samples": color_samples,
+                    "placeholder_color": node.get("placeholderColor"),
+                    "is_placeholder": False,
+                    "tag": node.get("tagName"),
+                    "id": node.get("id"),
+                    "classes": node.get("classes") or [],
+                    "depth": depth,
+                })
+                return
 
             # Skip wrapper/container nodes when a child carries the same text.
             # This avoids matching parent <li>/<div> while the actual styled text
@@ -629,13 +898,33 @@ class UIComparator:
                 pass
             elif text and bounds.get("width", 0) > 0 and bounds.get("height", 0) > 0:
                 effective_color, color_samples = self._compute_effective_text_color(node)
+                # Compare glyph box against glyph box. A Figma TEXT layer hugs its
+                # glyphs, so measuring it against a block element's full-width layout
+                # box fabricates width mismatches (a 95px label inside a 320px <p>).
+                # `layout_bounds` is kept for spacing/position work that genuinely
+                # needs the element box.
+                text_bounds = direct_bounds
+                if text == full_text and full_bounds.get("width", 0) > 0:
+                    text_bounds = full_bounds
+                comparable_bounds = bounds
+                has_glyph_bounds = (
+                    text_bounds.get("width", 0) > 0 and text_bounds.get("height", 0) > 0
+                )
+                if has_glyph_bounds:
+                    comparable_bounds = text_bounds
                 out.append({
                     "text": text,
                     "full_text": full_text,
-                    "bounds": bounds,
+                    "bounds": comparable_bounds,
+                    "layout_bounds": bounds,
+                    "glyph_bounds": has_glyph_bounds,
                     "styles": styles,
                     "effective_color": effective_color,
                     "text_color_samples": color_samples,
+                    "placeholder_color": node.get("placeholderColor"),
+                    "is_placeholder": bool(
+                        node.get("placeholder") and not full_text and not node.get("inputValue")
+                    ),
                     "tag": node.get("tagName"),
                     "id": node.get("id"),
                     "classes": node.get("classes") or [],
@@ -701,10 +990,17 @@ class UIComparator:
         return False
 
     def _extract_comparable_text(self, node: Dict[str, Any]) -> str:
-        """Return parent text minus immediate child text segments when appropriate."""
+        """Return parent text minus immediate child text segments when appropriate.
+
+        Falls back to attribute-borne text for elements that render text without
+        putting it in ``textContent`` — inputs (``placeholder``, ``value``) and
+        images (``alt``). A Figma text layer like "Enter your email address" lives in
+        the implementation as an input placeholder, so without this it can never be
+        matched and gets reported as missing.
+        """
         full_text = self._normalize_whitespace(node.get("textContent") or "")
         if not full_text:
-            return ""
+            return self._attribute_text(node)
 
         children = [child for child in (node.get("children") or []) if isinstance(child, dict)]
         if not children:
@@ -734,6 +1030,14 @@ class UIComparator:
             return ""
 
         return full_text
+
+    def _attribute_text(self, node: Dict[str, Any]) -> str:
+        """Visible text an element renders via attributes rather than textContent."""
+        for key in ("placeholder", "inputValue", "alt", "ariaLabel"):
+            value = self._normalize_whitespace(node.get(key) or "")
+            if value:
+                return value
+        return ""
 
     def _normalize_whitespace(self, value: str) -> str:
         return re.sub(r"\s+", " ", str(value or "")).strip()
@@ -857,6 +1161,12 @@ class UIComparator:
         }
 
     def _derive_canvas_frame(self, blocks: List[Dict[str, Any]]) -> Dict[str, float]:
+        """Bounding box of the given blocks, as a *fallback* coordinate frame.
+
+        Prefer ``_figma_canvas_frame`` / ``_website_canvas_frame``: deriving a frame
+        from content extents makes the two sides incomparable whenever one has content
+        the other lacks. See those methods for why that matters.
+        """
         min_x: Optional[float] = None
         min_y: Optional[float] = None
         max_x: Optional[float] = None
@@ -893,6 +1203,57 @@ class UIComparator:
             "width": max(float(max_x - min_x), 1.0),
             "height": max(float(max_y - min_y), 1.0),
         }
+
+    def _figma_canvas_frame(
+        self, figma_data: Dict[str, Any], figma_blocks: List[Dict[str, Any]]
+    ) -> Dict[str, float]:
+        """The exported Figma frame, as the coordinate frame for normalization.
+
+        Uses ``selected_node_bounds`` — the frame that was actually exported — rather
+        than the bounding box of the text blocks. Content extents are the wrong basis:
+        a design containing a footer the implementation lacks yields a *taller* frame,
+        so every shared element normalizes to a different relative position on the two
+        sides and position-sensitive matching fails. On the Novara login frame this
+        pushed "Login" to y=0.64 in the design versus y=0.89 on the site, well past the
+        matcher's tolerance, and a button that plainly exists was reported missing.
+        """
+        frame = Box.from_bounds(figma_data.get("selected_node_bounds"))
+        if frame is not None:
+            return {
+                "origin_x": frame.x,
+                "origin_y": frame.y,
+                "width": max(frame.width, 1.0),
+                "height": max(frame.height, 1.0),
+            }
+        return self._derive_canvas_frame(figma_blocks)
+
+    def _website_canvas_frame(
+        self, website_data: Dict[str, Any], website_blocks: List[Dict[str, Any]]
+    ) -> Dict[str, float]:
+        """The captured viewport/page, as the coordinate frame for normalization.
+
+        Counterpart to ``_figma_canvas_frame``: the frame is what the screenshot
+        covers, not what the text happens to span.
+        """
+        metadata = website_data.get("screenshot_metadata") or {}
+
+        component_box = Box.from_bounds(metadata.get("component_box_css"))
+        if str(metadata.get("mode") or "") == "component" and component_box is not None:
+            return {
+                "origin_x": component_box.x,
+                "origin_y": component_box.y,
+                "width": max(component_box.width, 1.0),
+                "height": max(component_box.height, 1.0),
+            }
+
+        page_metrics = metadata.get("page_metrics") or {}
+        viewport = website_data.get("viewport") or {}
+        width = float(page_metrics.get("page_width") or viewport.get("width") or 0)
+        height = float(page_metrics.get("page_height") or viewport.get("height") or 0)
+        if width > 0 and height > 0:
+            return {"origin_x": 0.0, "origin_y": 0.0, "width": width, "height": height}
+
+        return self._derive_canvas_frame(website_blocks)
 
     def _normalize_bounds_in_frame(self, bounds: Dict[str, Any], frame: Dict[str, float]) -> Dict[str, float]:
         origin_x = float(frame.get("origin_x", 0.0) or 0.0)
@@ -1141,12 +1502,19 @@ class UIComparator:
         figma_blocks: List[Dict[str, Any]],
         website_blocks: List[Dict[str, Any]],
         relaxed: bool = False,
+        figma_frame: Optional[Dict[str, float]] = None,
+        website_frame: Optional[Dict[str, float]] = None,
     ) -> List[Dict[str, Any]]:
         matches: List[Dict[str, Any]] = []
         used_indices = set()
 
-        figma_frame = self._derive_canvas_frame(figma_blocks)
-        website_frame = self._derive_canvas_frame(website_blocks)
+        # Frames should come from the caller (exported Figma frame / captured page).
+        # Falling back to content extents makes the two sides incomparable when one
+        # holds content the other lacks.
+        if figma_frame is None:
+            figma_frame = self._derive_canvas_frame(figma_blocks)
+        if website_frame is None:
+            website_frame = self._derive_canvas_frame(website_blocks)
         figma_width = float(figma_frame.get("width", 1.0) or 1.0)
         figma_height = float(figma_frame.get("height", 1.0) or 1.0)
         website_width = float(website_frame.get("width", 1.0) or 1.0)
@@ -1388,7 +1756,15 @@ class UIComparator:
         diffs: List[Difference] = []
         figma_blocks = self._extract_figma_text_blocks(figma_data)
         website_blocks = self._extract_website_text_blocks(website_data)
-        matches = self._match_text_blocks(figma_blocks, website_blocks, relaxed=relaxed)
+        figma_frame = self._figma_canvas_frame(figma_data, figma_blocks)
+        website_frame = self._website_canvas_frame(website_data, website_blocks)
+        matches = self._match_text_blocks(
+            figma_blocks,
+            website_blocks,
+            relaxed=relaxed,
+            figma_frame=figma_frame,
+            website_frame=website_frame,
+        )
 
         for match in matches:
             confidence = match.get("confidence", 0.0)
@@ -1479,8 +1855,6 @@ class UIComparator:
             for match in matches
             if isinstance(match, dict) and isinstance(match.get("web_idx"), int)
         }
-        figma_frame = self._derive_canvas_frame(figma_blocks)
-        website_frame = self._derive_canvas_frame(website_blocks)
         missing_from_unmatched = 0
         for idx, fig in enumerate(figma_blocks):
             if idx in matched_fig_indices:
@@ -1610,6 +1984,16 @@ class UIComparator:
         figma_frame: Dict[str, float],
         website_frame: Dict[str, float],
     ) -> Optional[str]:
+        """Nearest website text that plausibly corresponds to this Figma text.
+
+        Proximity alone is not correspondence. A "Login" button label and an "Email"
+        field label can sit in the same region of a form, and pairing them produced
+        the report "Login -> Email", which reads as a content defect when in truth the
+        matcher simply failed to find "Login" and grabbed its neighbour.
+
+        So a candidate must show *some* textual kinship. Below that, we return None and
+        the finding degrades to an honest "missing" rather than a fabricated rename.
+        """
         fig_bounds = self._normalize_bounds_in_frame(fig.get("bounds") or {}, figma_frame)
         best_score = 0.0
         best_text: Optional[str] = None
@@ -1623,6 +2007,8 @@ class UIComparator:
             if not web_text:
                 continue
             sim = self._text_similarity(fig_text, web_text)
+            if sim < self.min_nearby_text_similarity:
+                continue
             score = (1.0 - min(pos_delta / 0.24, 1.0)) * 0.45 + sim * 0.55
             if score > best_score:
                 best_score = score
@@ -1730,10 +2116,15 @@ class UIComparator:
         fig_bounds = fig.get("bounds") or {}
         web_bounds = web.get("bounds") or {}
 
-        # content width
+        # Content width. Only meaningful when both sides describe the same thing —
+        # the inked glyph extent. Figma reports a TEXT layer's *frame*
+        # (absoluteBoundingBox), which for fixed-width layers is as wide as the
+        # designer dragged it, so "128px vs 66px" on a correct logo is a measurement
+        # artefact, not a defect. `_text_width_is_comparable` requires glyph-level
+        # evidence on both sides before reporting.
         fig_w = float(fig_bounds.get("width", 0) or 0)
         web_w = float(web_bounds.get("width", 0) or 0)
-        if fig_w > 0 and web_w > 0:
+        if fig_w > 0 and web_w > 0 and self._text_width_is_comparable(fig, web):
             width_delta_pct = abs(fig_w - web_w) / max(fig_w, 1.0) * 100.0
             if width_delta_pct >= 10:
                 if confidence < self.min_dimension_confidence:
@@ -1824,7 +2215,11 @@ class UIComparator:
 
         fig_lh = self._normalize_size_to_px(fig_typo.get("line_height"), base_px=fig_size or 16)
         web_lh = self._normalize_size_to_px(web_styles.get("lineHeight"), base_px=web_size or 16)
-        if fig_lh and web_lh:
+        # A single-line input has no meaningful line-height to compare: the browser
+        # reports its own default (often `normal` resolved against font-size) while a
+        # Figma text layer carries the designer's value. Vertical centring makes the
+        # difference invisible, so reporting it is noise.
+        if fig_lh and web_lh and not self._is_single_line_control(web):
             diff = abs(fig_lh - web_lh)
             if diff >= 1.0:
                 sev = self._adjust_severity_with_confidence(SeverityLevel.WARNING, confidence)
@@ -1844,8 +2239,15 @@ class UIComparator:
                 ))
 
         fig_color = self._extract_primary_color(fig.get("fills") or [])
-        web_color = web.get("effective_color") or web_styles.get("color")
-        color_samples = web.get("text_color_samples") or []
+        # Placeholder text is painted in the ::placeholder colour, not the input's
+        # `color` (which styles typed text). Using `color` reported a colour defect on
+        # every correctly-styled field.
+        if web.get("is_placeholder") and web.get("placeholder_color"):
+            web_color = web.get("placeholder_color")
+            color_samples = []
+        else:
+            web_color = web.get("effective_color") or web_styles.get("color")
+            color_samples = web.get("text_color_samples") or []
         color_delta = self._color_delta(fig_color, web_color)
         min_sample_delta = self._min_color_delta_against_samples(fig_color, color_samples)
         threshold = 0.06 if len(color_samples) <= 1 else 0.14
@@ -1984,11 +2386,46 @@ class UIComparator:
             if fig_layout_spacing <= 1.0 and web_layout_spacing >= 8.0:
                 return None
 
+        # The same asymmetry applies to any element whose padding is chrome rather
+        # than text spacing. An <input>'s horizontal padding insets its placeholder
+        # from the field border; a Figma text layer has no such box, so its spacing is
+        # legitimately 0. Comparing the two reports every styled field as a spacing
+        # defect. Only compare when both sides actually describe text spacing.
+        if self._is_chrome_padding_context(web) and fig_layout_spacing <= 1.0:
+            return None
+
         # Layout spacing fallback only when there is meaningful signal on at least one side.
         if max(fig_layout_spacing, web_layout_spacing) < 2.0:
             return None
 
         return fig_layout_spacing, web_layout_spacing, "layout-spacing"
+
+    def _is_chrome_padding_context(self, web: Dict[str, Any]) -> bool:
+        """True when the element's padding is a control's own chrome, not text spacing."""
+        return str(web.get("tag") or "").lower() in {
+            "input", "textarea", "select", "button", "option",
+        }
+
+    def _is_single_line_control(self, web: Dict[str, Any]) -> bool:
+        """A control that renders exactly one line of text (input, select, option)."""
+        return str(web.get("tag") or "").lower() in {"input", "select", "option"}
+
+    def _text_width_is_comparable(self, fig: Dict[str, Any], web: Dict[str, Any]) -> bool:
+        """Whether a text width comparison measures like against like.
+
+        Both sides must be reporting the *inked glyph extent*:
+
+        * Figma: ``absoluteRenderBounds``. Without it we only have the layer's frame,
+          whose width is a design-time drag handle and says nothing about the
+          rendered string.
+        * Website: a Range over the element's text nodes, or an in-font measurement
+          for inputs. Without it we only have the element's layout box, which is its
+          container's width.
+
+        Without both, the comparison measures a frame against glyphs and invents
+        defects on text that renders correctly.
+        """
+        return bool(fig.get("glyph_bounds") and web.get("glyph_bounds"))
 
     def _is_container_text_context(self, fig: Dict[str, Any], web: Dict[str, Any], element_name: str, selector: str) -> bool:
         web_tag = str(web.get("tag") or "").lower()
@@ -2026,7 +2463,12 @@ class UIComparator:
         diffs: List[Difference] = []
         fig_components = self._extract_figma_component_blocks(figma_data)
         web_components = self._extract_website_component_blocks(website_data)
-        matches = self._match_component_blocks(fig_components, web_components)
+        matches = self._match_component_blocks(
+            fig_components,
+            web_components,
+            fig_frame=self._figma_canvas_frame(figma_data, fig_components),
+            web_frame=self._website_canvas_frame(website_data, web_components),
+        )
 
         for match in matches:
             fig = match["figma"]
@@ -2166,6 +2608,19 @@ class UIComparator:
             "button", "btn", "card", "container", "nav", "navbar", "header", "footer",
             "input", "field", "form", "modal", "dialog", "chart", "legend", "widget", "panel",
         }
+        # Roles that describe genuinely different controls. Sharing the *category*
+        # "interactive control" is not correspondence: a Figma "Input" paired with a
+        # website <button> reported a 53px-vs-28px height defect comparing a text field
+        # to a submit button.
+        conflicting_roles = (
+            {"input", "field"},
+            {"button", "btn"},
+            {"nav", "navbar"},
+            {"card"},
+            {"modal", "dialog"},
+            {"chart", "legend"},
+        )
+
         fig_tokens = set(self._tokenize(fig_text))
         web_tokens = set(self._tokenize(web_text))
         if not fig_tokens or not web_tokens:
@@ -2173,7 +2628,20 @@ class UIComparator:
 
         # Token-level overlap prevents false hits like 'nav' inside 'minavg'.
         overlap = (fig_tokens & semantic) & (web_tokens & semantic)
-        return bool(overlap)
+        if not overlap:
+            return False
+
+        # Reject when each side names a different role and they never coincide.
+        fig_roles = {
+            frozenset(role) for role in conflicting_roles if fig_tokens & role
+        }
+        web_roles = {
+            frozenset(role) for role in conflicting_roles if web_tokens & role
+        }
+        if fig_roles and web_roles and not (fig_roles & web_roles):
+            return False
+
+        return True
 
     def _compare_icons(self, figma_data: Dict, website_data: Dict) -> List[Difference]:
         diffs: List[Difference] = []
@@ -2184,15 +2652,14 @@ class UIComparator:
 
         figma_img: Optional[Image.Image] = None
         website_img: Optional[Image.Image] = None
-        figma_img_path = self._resolve_figma_image_path(figma_data)
-        website_img_path = self._resolve_website_image_path(website_data)
-        try:
-            if figma_img_path and figma_img_path.exists():
-                figma_img = Image.open(figma_img_path).convert("RGB")
-            if website_img_path and website_img_path.exists():
-                website_img = Image.open(website_img_path).convert("RGB")
-        except Exception as exc:
-            logger.warning("Icon glyph verification images unavailable: %s", exc)
+        figma_img = evidence_module.open_image(
+            evidence_module.resolve_figma_image_path(figma_data)
+        )
+        website_img = evidence_module.open_image(
+            evidence_module.resolve_website_image_path(website_data)
+        )
+        if figma_img is None or website_img is None:
+            # The glyph gate needs both sides; a single image cannot verify a match.
             figma_img = None
             website_img = None
 
@@ -2201,6 +2668,8 @@ class UIComparator:
             web_icons,
             figma_img=figma_img,
             website_img=website_img,
+            fig_frame=self._figma_canvas_frame(figma_data, fig_icons),
+            web_frame=self._website_canvas_frame(website_data, web_icons),
         )
 
         recovered_pairs: List[Tuple[Dict[str, Any], Dict[str, Any], float]] = []
@@ -2568,7 +3037,9 @@ class UIComparator:
     def _extract_figma_icons(self, figma_data: Dict) -> List[Dict[str, Any]]:
         icons: List[Dict[str, Any]] = []
         selected_bounds = figma_data.get("selected_node_bounds") or {}
-        for token in figma_data.get("design_tokens", []):
+        tokens = figma_data.get("design_tokens", [])
+        descendants = self._build_descendant_index(tokens)
+        for token in tokens:
             icon_text = self._fig_icon_text(token)
             strong_keyword_hit = any(k in icon_text for k in ["eye", "visibility", "show", "hide", "password", "lock"])
             node_type = str(token.get("type") or "").upper()
@@ -2601,12 +3072,86 @@ class UIComparator:
                 if not (strong_keyword_hit or icon_path_hit):
                     continue
 
-            # Keep icon extraction strict: require icon-like naming/path plus icon-like type.
+            # Naming is a convention, not a guarantee. A logo drawn as
+            # "Frame 26 > Group > Vector*" is an icon by construction even though
+            # nothing in its name says so; requiring the keyword made the design's
+            # logo invisible and the implementation's <img> looked like an extra icon.
             if keyword_hit:
+                token = dict(token)
+                token["_icon_evidence"] = "name"
+                icons.append(token)
+            elif self._is_icon_like_by_structure(token, descendants):
+                token = dict(token)
+                token["_icon_evidence"] = "structure"
                 icons.append(token)
 
         icons = self._dedupe_figma_icon_candidates(icons)
         return icons[:200]
+
+    # Node types that can appear inside pure vector artwork.
+    _VECTOR_SUBTREE_TYPES = frozenset({
+        "VECTOR", "BOOLEAN_OPERATION", "ELLIPSE", "STAR", "LINE", "RECTANGLE",
+        "POLYGON", "GROUP", "FRAME", "INSTANCE", "COMPONENT",
+    })
+    _VECTOR_PRIMITIVE_TYPES = frozenset({
+        "VECTOR", "BOOLEAN_OPERATION", "ELLIPSE", "STAR", "LINE", "POLYGON",
+    })
+
+    def _build_descendant_index(
+        self, tokens: List[Dict[str, Any]]
+    ) -> Dict[str, List[Dict[str, Any]]]:
+        """Map each token's ``full_path`` to the tokens nested beneath it.
+
+        ``design_tokens`` is a flattened tree, so structure has to be recovered from
+        the " > "-joined paths.
+        """
+        index: Dict[str, List[Dict[str, Any]]] = {}
+        paths: List[Tuple[str, Dict[str, Any]]] = []
+        for token in tokens:
+            path = str(token.get("full_path") or "")
+            if path:
+                paths.append((path, token))
+
+        for path, _token in paths:
+            prefix = f"{path} > "
+            index[path] = [child for child_path, child in paths if child_path.startswith(prefix)]
+        return index
+
+    def _is_icon_like_by_structure(
+        self, token: Dict[str, Any], descendants: Dict[str, List[Dict[str, Any]]]
+    ) -> bool:
+        """True when a small container holds nothing but vector artwork.
+
+        Structural evidence rather than naming: small, roughly square, contains at
+        least one vector primitive, and contains no text. That is what an icon *is*,
+        whatever the layer happens to be called.
+        """
+        if str(token.get("type") or "").upper() not in {"FRAME", "GROUP", "INSTANCE", "COMPONENT"}:
+            return False
+
+        box = Box.from_bounds(token.get("bounds"))
+        if box is None or max(box.width, box.height) > 48:
+            return False
+        # Icons are roughly square; a 32x4 divider is not one.
+        if max(box.width, box.height) / max(min(box.width, box.height), 1.0) > 2.5:
+            return False
+
+        children = descendants.get(str(token.get("full_path") or ""), [])
+        if not children:
+            return False
+
+        saw_primitive = False
+        for child in children:
+            child_type = str(child.get("type") or "").upper()
+            if child_type == "TEXT":
+                return False
+            if child_type not in self._VECTOR_SUBTREE_TYPES:
+                return False
+            if child_type in self._VECTOR_PRIMITIVE_TYPES:
+                saw_primitive = True
+
+        return saw_primitive
+
 
     def _is_strong_icon_keyword(self, token: Dict[str, Any]) -> bool:
         return bool(self._icon_keywords_from_fig(token))
@@ -2686,8 +3231,21 @@ class UIComparator:
         website_img: Image.Image,
         web_bounds: Dict[str, Any],
     ) -> Optional[float]:
-        fig_hash = self._icon_hash_signature(figma_img, fig_bounds)
-        web_hash = self._icon_hash_signature(website_img, web_bounds)
+        """Compare two icon glyphs by perceptual signature.
+
+        ``fig_bounds`` are Figma canvas units and ``web_bounds`` are CSS pixels, so
+        both must be registered into their image spaces first. Cropping the raw
+        values -- as this did previously -- reads pixels from the wrong place
+        entirely once a frame origin or a devicePixelRatio is non-trivial, which
+        made this gate's verdicts arbitrary.
+        """
+        fig_box = self._figma_image_box(fig_bounds)
+        web_box = self._website_image_box(web_bounds)
+        if fig_box is None or web_box is None:
+            return None
+
+        fig_hash = self._icon_hash_signature(figma_img, fig_box)
+        web_hash = self._icon_hash_signature(website_img, web_box)
         if fig_hash is None or web_hash is None:
             return None
 
@@ -2701,24 +3259,23 @@ class UIComparator:
         edge_sim = _bit_similarity(fig_hash.get("edge", []), web_hash.get("edge", []))
         return (tone_sim * 0.35) + (edge_sim * 0.65)
 
-    def _icon_hash_signature(self, img: Image.Image, bounds: Dict[str, Any]) -> Optional[Dict[str, List[int]]]:
-        x = int(round(float(bounds.get("x", 0) or 0)))
-        y = int(round(float(bounds.get("y", 0) or 0)))
-        w = int(round(float(bounds.get("width", 0) or 0)))
-        h = int(round(float(bounds.get("height", 0) or 0)))
-        if w < 4 or h < 4:
+    def _icon_hash_signature(self, img: Image.Image, box: Box) -> Optional[Dict[str, List[int]]]:
+        """Tone and edge bit signatures for a box already in IMAGE space."""
+        if box.width < 4 or box.height < 4:
             return None
 
         img_w, img_h = img.size
         if img_w <= 0 or img_h <= 0:
             return None
 
-        left = max(0, min(x, img_w - 1))
-        top = max(0, min(y, img_h - 1))
-        right = max(left + 1, min(x + w, img_w))
-        bottom = max(top + 1, min(y + h, img_h))
-        if right <= left or bottom <= top:
+        clipped, _retained = box.clipped_to(img_w, img_h)
+        if clipped is None or clipped.width < 1 or clipped.height < 1:
             return None
+
+        left = int(round(clipped.x))
+        top = int(round(clipped.y))
+        right = max(left + 1, int(round(clipped.right)))
+        bottom = max(top + 1, int(round(clipped.bottom)))
 
         crop = img.crop((left, top, right, bottom)).convert("L")
         tone = crop.resize((8, 8), Image.Resampling.BILINEAR)
@@ -2744,6 +3301,20 @@ class UIComparator:
         props = token.get("component_properties") or {}
         prop_text = " ".join([f"{k} {v}" for k, v in props.items()]) if isinstance(props, dict) else ""
         return f"{str(token.get('name') or '').lower()} {str(token.get('full_path') or '').lower()} {prop_text.lower()}"
+
+    def _is_same_icon_subtree(self, a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+        """True when one layer is nested inside the other's path.
+
+        Figma icons are usually a small container wrapping groups of vectors. Every
+        level is a candidate, but they are all the *same* icon, so only the outermost
+        should survive — otherwise inner layers look like icons the implementation
+        lacks.
+        """
+        pa = str(a.get("full_path") or "")
+        pb = str(b.get("full_path") or "")
+        if not pa or not pb:
+            return False
+        return pa.startswith(f"{pb} > ") or pb.startswith(f"{pa} > ")
 
     def _icon_candidate_priority(self, token: Dict[str, Any]) -> float:
         node_type = str(token.get("type") or "").upper()
@@ -2772,7 +3343,20 @@ class UIComparator:
         if not icons:
             return []
 
-        ordered = sorted(icons, key=lambda t: self._icon_candidate_priority(t), reverse=True)
+        # Name evidence first, then outermost. A layer the designer named "ICONS" IS
+        # the icon; a structurally-detected ancestor of it is often a padded hit-area
+        # whose 20x20 box is not the icon's 16x16 size — keeping the wrapper instead
+        # produced a phantom "icon size mismatch" against a correct implementation.
+        # Within equal evidence, the outermost layer wins so nested groups and vectors
+        # collapse into the single icon they belong to.
+        ordered = sorted(
+            icons,
+            key=lambda t: (
+                0 if t.get("_icon_evidence") == "name" else 1,
+                str(t.get("full_path") or "").count(" > "),
+                -self._icon_candidate_priority(t),
+            ),
+        )
         kept: List[Dict[str, Any]] = []
 
         for candidate in ordered:
@@ -2786,6 +3370,15 @@ class UIComparator:
 
             duplicate = False
             for existing in kept:
+                # Nested layers of one icon are the same icon. A logo authored as
+                # "Frame 26 > Group > Vector*" yields a 32x32 frame and a 14x19 group
+                # whose IoU is only ~0.26 — under the threshold — so the inner Group
+                # survived dedupe, found no counterpart of its own, and was reported
+                # as a missing icon while the outer frame matched correctly.
+                if self._is_same_icon_subtree(candidate, existing):
+                    duplicate = True
+                    break
+
                 eb = existing.get("bounds") or {}
                 ex = float(eb.get("x", 0) or 0)
                 ey = float(eb.get("y", 0) or 0)
@@ -2873,13 +3466,22 @@ class UIComparator:
         web_icons: List[Dict[str, Any]],
         figma_img: Optional[Image.Image] = None,
         website_img: Optional[Image.Image] = None,
+        fig_frame: Optional[Dict[str, float]] = None,
+        web_frame: Optional[Dict[str, float]] = None,
     ) -> Tuple[List[Tuple[Dict[str, Any], Dict[str, Any], float]], List[Dict[str, Any]], List[Dict[str, Any]]]:
         matches: List[Tuple[Dict[str, Any], Dict[str, Any], float]] = []
         unmatched_fig: List[Dict[str, Any]] = []
         used_web = set()
 
-        fig_frame = self._derive_canvas_frame(fig_icons)
-        web_frame = self._derive_canvas_frame(web_icons)
+        # Frames must describe each side's coordinate space, not the extent of the
+        # icons found. Deriving them from icon bounding boxes made positions
+        # incomparable: 19 Figma icons spread over the whole design produce a very
+        # different frame from 2 website icons, so a shared icon normalized to
+        # different relative positions and never matched.
+        if fig_frame is None:
+            fig_frame = self._derive_canvas_frame(fig_icons)
+        if web_frame is None:
+            web_frame = self._derive_canvas_frame(web_icons)
 
         ordered_fig_icons = sorted(
             fig_icons,
@@ -2983,6 +3585,12 @@ class UIComparator:
                 if bounds.get("width", 0) and bounds.get("height", 0):
                     if selected_bounds and not self._is_inside_container(bounds, selected_bounds, padding=24.0):
                         continue
+                    # The exported frame is the canvas, not a component inside it.
+                    # Left in, it gets paired with whatever page-level element is
+                    # nearest (a <main>, say) and their heights differ by the site's
+                    # chrome — reported as a component defect that describes nothing.
+                    if self._is_exported_frame(bounds, selected_bounds):
+                        continue
                     if self._is_icon_like_figma_component_candidate(token):
                         continue
 
@@ -3003,6 +3611,14 @@ class UIComparator:
 
                     components.append(token)
         return components[:500]
+
+    def _is_exported_frame(self, bounds: Dict[str, Any], selected_bounds: Dict[str, Any]) -> bool:
+        """True when these bounds are (essentially) the exported frame itself."""
+        frame = Box.from_bounds(selected_bounds)
+        box = Box.from_bounds(bounds)
+        if frame is None or box is None or frame.area <= 0:
+            return False
+        return box.iou(frame) >= 0.97
 
     def _extract_website_component_blocks(self, website_data: Dict) -> List[Dict[str, Any]]:
         root = website_data.get("dom_structure") or {}
@@ -3084,14 +3700,94 @@ class UIComparator:
             return True
         return False
 
-    def _match_component_blocks(self, fig_components: List[Dict[str, Any]], web_components: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    # Specific control roles. Two elements with *different* known roles are different
+    # controls, however similar their boxes: a Figma "Input" and a website <button>
+    # both 320px wide are not the same element, and pairing them reported a
+    # 53px-vs-28px height defect that describes nothing.
+    _FIGMA_ROLE_TOKENS = {
+        "input": {"input", "textfield", "textbox", "field"},
+        "button": {"button", "btn", "cta"},
+        "nav": {"nav", "navbar", "navigation"},
+        "header": {"header", "topbar", "appbar"},
+        "footer": {"footer"},
+        "card": {"card", "tile"},
+        "modal": {"modal", "dialog", "popup"},
+        "chart": {"chart", "graph", "legend"},
+    }
+
+    _WEB_TAG_ROLES = {
+        "input": "input",
+        "textarea": "input",
+        "select": "input",
+        "button": "button",
+        "nav": "nav",
+        "header": "header",
+        "footer": "footer",
+    }
+
+    def _figma_component_role(self, fig: Dict[str, Any]) -> Optional[str]:
+        """Role named by the layer itself, ignoring its ancestor path.
+
+        The leaf name is the designer's label for this element; the path describes
+        where it sits, so matching on the path would let a frame called "Login" lend
+        its role to every descendant.
+        """
+        tokens = set(self._tokenize(str(fig.get("name") or "")))
+        if not tokens:
+            return None
+        for role, keywords in self._FIGMA_ROLE_TOKENS.items():
+            if tokens & keywords:
+                return role
+        return None
+
+    def _website_component_role(self, web: Dict[str, Any]) -> Optional[str]:
+        """Role implied by the element's tag, then by its classes/id."""
+        tag = str(web.get("tag") or "").lower()
+        if tag in self._WEB_TAG_ROLES:
+            return self._WEB_TAG_ROLES[tag]
+
+        tokens = set(self._tokenize(f"{' '.join(web.get('classes') or [])} {web.get('id') or ''}"))
+        if not tokens:
+            return None
+        for role, keywords in self._FIGMA_ROLE_TOKENS.items():
+            if tokens & keywords:
+                return role
+        return None
+
+    def _component_roles_conflict(self, fig: Dict[str, Any], web: Dict[str, Any]) -> bool:
+        """True when both sides name a specific role and the roles differ."""
+        fig_role = self._figma_component_role(fig)
+        web_role = self._website_component_role(web)
+        if fig_role is None or web_role is None:
+            return False
+        return fig_role != web_role
+
+    def _match_component_blocks(
+        self,
+        fig_components: List[Dict[str, Any]],
+        web_components: List[Dict[str, Any]],
+        fig_frame: Optional[Dict[str, float]] = None,
+        web_frame: Optional[Dict[str, float]] = None,
+    ) -> List[Dict[str, Any]]:
         matches: List[Dict[str, Any]] = []
         used = set()
-        fig_frame = self._derive_canvas_frame(fig_components)
-        web_frame = self._derive_canvas_frame(web_components)
+        # As with text and icons: frames describe the coordinate space, not the extent
+        # of what was found. Content-derived frames make the sides incomparable when
+        # one holds elements the other lacks.
+        if fig_frame is None:
+            fig_frame = self._derive_canvas_frame(fig_components)
+        if web_frame is None:
+            web_frame = self._derive_canvas_frame(web_components)
         svg_like_tags = {"svg", "path", "circle", "rect", "line", "polyline", "polygon", "g", "text", "tspan"}
 
-        for fig in fig_components:
+        # Score every candidate pair first, then assign best-first. Iterating the
+        # design in tree order let an earlier, weaker layer claim a website element
+        # that a later layer matched far better: a frame called "Content" took the
+        # Login <button> (0.616) before the layer actually named "Button" could
+        # (0.85+), and the resulting 32px-vs-28px "defect" compared a text-field
+        # wrapper to a submit button.
+        candidates: List[Tuple[float, int, int]] = []
+        for fig_idx, fig in enumerate(fig_components):
             fig_name = (fig.get("name") or "").lower()
             fig_path = (fig.get("full_path") or "").lower()
             fig_desc = f"{fig_name} {fig_path}"
@@ -3103,10 +3799,11 @@ class UIComparator:
             best_idx = None
             best_score = 0.0
             for idx, web in enumerate(web_components):
-                if idx in used:
-                    continue
                 web_tag = str(web.get("tag") or "").lower()
                 if web_tag in svg_like_tags:
+                    continue
+                # Different named roles are different controls, whatever their geometry.
+                if self._component_roles_conflict(fig, web):
                     continue
                 web_desc = f"{web.get('tag', '')} {' '.join(web.get('classes') or [])} {web.get('id') or ''} {web.get('text') or ''}".lower()
                 semantic_hit = self._has_semantic_component_overlap(fig_desc, web_desc)
@@ -3171,10 +3868,23 @@ class UIComparator:
                 if total > best_score:
                     best_score = total
                     best_idx = idx
-            min_score = 0.45 if not fig_generic else 0.78
-            if best_idx is not None and best_score >= min_score:
-                used.add(best_idx)
-                matches.append({"figma": fig, "website": web_components[best_idx], "confidence": best_score})
+                min_score = 0.45 if not fig_generic else 0.78
+                if total >= min_score:
+                    candidates.append((total, fig_idx, idx))
+
+        # Best-first assignment: each design layer and each website element is used at
+        # most once, and the strongest pair always wins.
+        used_fig: set = set()
+        for score, fig_idx, web_idx in sorted(candidates, key=lambda c: -c[0]):
+            if fig_idx in used_fig or web_idx in used:
+                continue
+            used_fig.add(fig_idx)
+            used.add(web_idx)
+            matches.append({
+                "figma": fig_components[fig_idx],
+                "website": web_components[web_idx],
+                "confidence": score,
+            })
 
         return sorted(matches, key=lambda x: x.get("confidence", 0.0), reverse=True)
 
@@ -3519,32 +4229,40 @@ class UIComparator:
         output_dir: Path,
         job_id: str,
     ) -> List[Difference]:
-        preview_start = time.perf_counter()
-        figma_img_path = self._resolve_figma_image_path(figma_data)
-        website_img_path = self._resolve_website_image_path(website_data)
-        if not figma_img_path or not website_img_path:
-            return differences
+        """Render marker/crop evidence for each difference.
 
-        if not figma_img_path.exists() or not website_img_path.exists():
+        A thin driver over ``evidence.py``. Two behaviours differ from the previous
+        implementation, both deliberate:
+
+        * There is no untransformed-coordinate fallback. When registration cannot
+          place a box, the difference reports ``evidence_provenance="unavailable"``
+          with a reason instead of showing a confident rectangle over unrelated
+          pixels. Expect fewer crops, all of them correct.
+        * Boxes come from the pinned ``Registration``, the same one the icon gate
+          and the coordinate post-pass used, rather than a second locally-derived
+          transform that could disagree with it.
+        """
+        preview_start = time.perf_counter()
+        reg = self.registration
+
+        figma_img = evidence_module.open_image(
+            evidence_module.resolve_figma_image_path(figma_data)
+        )
+        website_img = evidence_module.open_image(
+            evidence_module.resolve_website_image_path(website_data)
+        )
+        if figma_img is None and website_img is None:
+            for diff in differences:
+                if diff.evidence_provenance == "unavailable" and not diff.evidence_skip_reason:
+                    diff.evidence_skip_reason = "screenshots unavailable"
             return differences
 
         issues_dir = output_dir / "issues"
         issues_dir.mkdir(parents=True, exist_ok=True)
 
-        try:
-            figma_img = Image.open(figma_img_path).convert("RGB")
-            website_img = Image.open(website_img_path).convert("RGB")
-        except Exception as exc:
-            logger.warning("Failed opening base screenshots for issue previews: %s", exc)
-            return differences
-
-        figma_fallback = {"x": 0, "y": 0, "width": figma_img.width, "height": figma_img.height}
-        website_fallback = {"x": 0, "y": 0, "width": website_img.width, "height": website_img.height}
-        figma_context = self._build_figma_evidence_context(figma_data, figma_img.width, figma_img.height)
-        website_context = self._build_website_evidence_context(website_data, website_img.width, website_img.height)
-
         generated = 0
         skipped = 0
+        approximate = 0
 
         for idx, diff in enumerate(differences, start=1):
             if idx > self.max_issue_previews:
@@ -3555,290 +4273,67 @@ class UIComparator:
                 )
                 break
 
-            fig_transformed = self._transform_coordinates_for_evidence(
-                diff.figma_coordinates or diff.coordinates,
-                figma_context,
+            # Prefer a linked pixel diff region: it is measured from the images
+            # themselves, so it is immune to registration error.
+            fig_box = Box.from_bounds(diff.figma_image_coordinates) or reg.figma_box(
+                diff.figma_coordinates or diff.coordinates
             )
-            web_transformed = self._transform_coordinates_for_evidence(
-                diff.website_coordinates or diff.coordinates,
-                website_context,
+            web_box = Box.from_bounds(diff.website_image_coordinates) or reg.website_box(
+                diff.website_coordinates or diff.coordinates
             )
-            fig_bbox = self._bbox_from_difference(fig_transformed, figma_fallback)
-            web_bbox = self._bbox_from_difference(web_transformed, website_fallback)
 
-            # Fallbacks for cases where coordinate transform/sanity gate is too strict.
-            if not fig_bbox:
-                fig_bbox = self._bbox_from_difference(diff.figma_coordinates or diff.coordinates, figma_fallback, strict=False)
-            if not web_bbox:
-                web_bbox = self._bbox_from_difference(diff.website_coordinates or diff.coordinates, website_fallback, strict=False)
-
-            if not fig_bbox and not web_bbox:
+            try:
+                outcome = evidence_module.render_evidence(
+                    difference_id=diff.id,
+                    figma_box=fig_box,
+                    website_box=web_box,
+                    figma_img=figma_img,
+                    website_img=website_img,
+                    registration=reg,
+                    issues_dir=issues_dir,
+                    job_id=job_id,
+                    label=f"#{idx}",
+                    provenance=(
+                        "diff_region" if diff.region_id else diff.evidence_provenance
+                    ),
+                )
+            except Exception as exc:
+                logger.warning("Failed generating preview for diff %s: %s", diff.id, exc)
+                diff.evidence_skip_reason = "preview rendering failed"
                 skipped += 1
                 continue
 
-            try:
-                if fig_bbox:
-                    fig_marked_name = f"{diff.id}_figma_marked.png"
-                    fig_crop_name = f"{diff.id}_figma_crop.png"
-                    fig_marked_path = issues_dir / fig_marked_name
-                    fig_crop_path = issues_dir / fig_crop_name
-                    self._save_marked_and_crop_image(figma_img, fig_bbox, fig_marked_path, fig_crop_path, f"#{idx}")
-                    diff.figma_marker_image_url = f"/static/{job_id}/issues/{fig_marked_name}"
-                    diff.figma_crop_image_url = f"/static/{job_id}/issues/{fig_crop_name}"
-                    generated += 1
+            diff.evidence_provenance = outcome.provenance
+            diff.evidence_confidence = round(outcome.confidence, 4)
+            diff.evidence_skip_reason = outcome.skip_reason
 
-                if web_bbox:
-                    web_marked_name = f"{diff.id}_website_marked.png"
-                    web_crop_name = f"{diff.id}_website_crop.png"
-                    web_marked_path = issues_dir / web_marked_name
-                    web_crop_path = issues_dir / web_crop_name
-                    self._save_marked_and_crop_image(website_img, web_bbox, web_marked_path, web_crop_path, f"#{idx}")
-                    diff.website_marker_image_url = f"/static/{job_id}/issues/{web_marked_name}"
-                    diff.website_crop_image_url = f"/static/{job_id}/issues/{web_crop_name}"
-                    if not diff.screenshot_url:
-                        diff.screenshot_url = diff.website_marker_image_url
-                    generated += 1
-            except Exception as exc:
-                logger.warning("Failed generating preview for diff %s: %s", diff.id, exc)
+            if not outcome.urls.any_set():
                 skipped += 1
+                continue
+
+            diff.figma_marker_image_url = outcome.urls.figma_marker
+            diff.figma_crop_image_url = outcome.urls.figma_crop
+            diff.website_marker_image_url = outcome.urls.website_marker
+            diff.website_crop_image_url = outcome.urls.website_crop
+            if not diff.screenshot_url:
+                diff.screenshot_url = outcome.urls.website_marker or outcome.urls.figma_marker
+
+            generated += 1
+            if outcome.provenance == "approximate":
+                approximate += 1
 
         logger.info(
-            "IssuePreview generated=%d skipped=%d elapsed_ms=%d",
+            "IssuePreview generated=%d approximate=%d skipped=%d method=%s "
+            "cross_confidence=%.2f elapsed_ms=%d",
             generated,
+            approximate,
             skipped,
+            reg.method.value,
+            reg.cross_confidence,
             int((time.perf_counter() - preview_start) * 1000),
         )
 
         return differences
-
-    def _resolve_figma_image_path(self, figma_data: Dict[str, Any]) -> Optional[Path]:
-        exports = figma_data.get("image_exports")
-        if isinstance(exports, dict) and exports:
-            first = list(exports.values())[0]
-            return Path(first)
-        if isinstance(exports, str) and exports.strip():
-            return Path(exports.strip())
-        return None
-
-    def _resolve_website_image_path(self, website_data: Dict[str, Any]) -> Optional[Path]:
-        website_screenshot = website_data.get("screenshot") or website_data.get("screenshot_path")
-        if website_screenshot and str(website_screenshot).strip():
-            return Path(str(website_screenshot).strip())
-        return None
-
-    def _build_figma_evidence_context(self, figma_data: Dict[str, Any], img_width: int, img_height: int) -> Dict[str, Any]:
-        selected_bounds = figma_data.get("selected_node_bounds") or {}
-        design_tokens = figma_data.get("design_tokens") or []
-
-        origin_x = float(selected_bounds.get("x", 0) or 0)
-        origin_y = float(selected_bounds.get("y", 0) or 0)
-        extent_w = float(selected_bounds.get("width", 0) or 0)
-        extent_h = float(selected_bounds.get("height", 0) or 0)
-        confidence = 1.0
-
-        if extent_w <= 0 or extent_h <= 0:
-            min_x = min([float((t.get("bounds") or {}).get("x", 0)) for t in design_tokens] + [0.0])
-            min_y = min([float((t.get("bounds") or {}).get("y", 0)) for t in design_tokens] + [0.0])
-            max_x = max([float((t.get("bounds") or {}).get("x", 0)) + float((t.get("bounds") or {}).get("width", 0)) for t in design_tokens] + [float(img_width)])
-            max_y = max([float((t.get("bounds") or {}).get("y", 0)) + float((t.get("bounds") or {}).get("height", 0)) for t in design_tokens] + [float(img_height)])
-            origin_x = min_x
-            origin_y = min_y
-            extent_w = max(1.0, max_x - min_x)
-            extent_h = max(1.0, max_y - min_y)
-            confidence = 0.65
-
-        scale_x = float(img_width) / max(extent_w, 1.0)
-        scale_y = float(img_height) / max(extent_h, 1.0)
-        return {
-            "origin_x": origin_x,
-            "origin_y": origin_y,
-            "scale_x": scale_x,
-            "scale_y": scale_y,
-            "confidence": confidence,
-        }
-
-    def _build_website_evidence_context(self, website_data: Dict[str, Any], img_width: int, img_height: int) -> Dict[str, Any]:
-        metadata = website_data.get("screenshot_metadata") or {}
-        page_metrics = metadata.get("page_metrics") or {}
-        mode = str(metadata.get("mode") or "fullpage")
-        confidence = 1.0
-
-        if mode == "component" and isinstance(metadata.get("component_box_css"), dict):
-            box = metadata.get("component_box_css") or {}
-            width = float(box.get("width", 0) or 0)
-            height = float(box.get("height", 0) or 0)
-            if width > 0 and height > 0:
-                return {
-                    "origin_x": float(box.get("x", 0) or 0),
-                    "origin_y": float(box.get("y", 0) or 0),
-                    "scale_x": float(img_width) / max(width, 1.0),
-                    "scale_y": float(img_height) / max(height, 1.0),
-                    "confidence": 1.0,
-                }
-            confidence = 0.5
-
-        viewport = website_data.get("viewport") or {}
-        css_width = float(page_metrics.get("page_width", 0) or viewport.get("width", 0) or 0)
-        css_height = float(page_metrics.get("page_height", 0) or 0)
-        if css_height <= 0:
-            css_height = self._derive_website_canvas_size_from_dom(website_data.get("dom_structure") or {})
-
-        if css_width <= 0:
-            css_width = max(float(img_width), 1.0)
-            confidence = min(confidence, 0.7)
-        if css_height <= 0:
-            css_height = max(float(img_height), 1.0)
-            confidence = min(confidence, 0.7)
-
-        return {
-            "origin_x": 0.0,
-            "origin_y": 0.0,
-            "scale_x": float(img_width) / max(css_width, 1.0),
-            "scale_y": float(img_height) / max(css_height, 1.0),
-            "confidence": confidence,
-        }
-
-    def _derive_website_canvas_size_from_dom(self, root: Dict[str, Any]) -> float:
-        max_bottom = 0.0
-
-        def walk(node: Dict[str, Any]):
-            nonlocal max_bottom
-            if not isinstance(node, dict):
-                return
-            bounds = node.get("bounds") or {}
-            y = float(bounds.get("y", 0) or 0)
-            h = float(bounds.get("height", 0) or 0)
-            max_bottom = max(max_bottom, y + h)
-            for child in node.get("children") or []:
-                walk(child)
-
-        walk(root)
-        return max_bottom
-
-    def _transform_coordinates_for_evidence(self, coords: Optional[Dict[str, int]], context: Dict[str, Any]) -> Optional[Dict[str, int]]:
-        if not coords:
-            return None
-        if context.get("confidence", 0.0) < 0.5:
-            return None
-
-        x = float(coords.get("x", 0) or 0)
-        y = float(coords.get("y", 0) or 0)
-        w = float(coords.get("width", 0) or 0)
-        h = float(coords.get("height", 0) or 0)
-        if w <= 1 or h <= 1:
-            return None
-
-        origin_x = float(context.get("origin_x", 0.0) or 0.0)
-        origin_y = float(context.get("origin_y", 0.0) or 0.0)
-        scale_x = float(context.get("scale_x", 1.0) or 1.0)
-        scale_y = float(context.get("scale_y", 1.0) or 1.0)
-
-        return {
-            "x": int(round((x - origin_x) * scale_x)),
-            "y": int(round((y - origin_y) * scale_y)),
-            "width": max(1, int(round(w * scale_x))),
-            "height": max(1, int(round(h * scale_y))),
-        }
-
-    def _bbox_from_difference(
-        self,
-        coords: Optional[Dict[str, int]],
-        fallback: Dict[str, int],
-        strict: bool = True,
-    ) -> Optional[Tuple[int, int, int, int]]:
-        if not coords:
-            return None
-        x = int(coords.get("x", 0))
-        y = int(coords.get("y", 0))
-        width = int(coords.get("width", 0) or 0)
-        height = int(coords.get("height", 0) or 0)
-        if width <= 1 or height <= 1:
-            return None
-
-        max_w = int(fallback.get("width", 0) or 0)
-        max_h = int(fallback.get("height", 0) or 0)
-        if max_w <= 0 or max_h <= 0:
-            return None
-
-        # Quickly reject boxes clearly outside canvas.
-        if x >= max_w or y >= max_h or (x + width) <= 0 or (y + height) <= 0:
-            return None
-
-        original_area = max(1, width * height)
-
-        x = max(0, min(x, max_w - 1))
-        y = max(0, min(y, max_h - 1))
-        w = max(1, min(width, max_w - x))
-        h = max(1, min(height, max_h - y))
-
-        # Reject heavily clipped or absurdly small/large boxes.
-        retained_area_ratio = (w * h) / float(original_area)
-        canvas_area_ratio = (w * h) / float(max_w * max_h)
-        if strict:
-            if retained_area_ratio < 0.35:
-                return None
-            if w < 4 or h < 4:
-                return None
-            if canvas_area_ratio > 0.75:
-                return None
-        else:
-            if w < 2 or h < 2:
-                return None
-
-        return (x, y, w, h)
-
-    def _save_marked_and_crop_image(
-        self,
-        source_img: Image.Image,
-        bbox: Tuple[int, int, int, int],
-        marked_path: Path,
-        crop_path: Path,
-        label: str,
-    ) -> None:
-        x, y, w, h = bbox
-        border = max(1, int(round(min(source_img.width, source_img.height) * 0.0014)))
-        marker_color = (255, 49, 49)
-        text_color = (255, 255, 255)
-
-        # Full-frame marked image (downscaled for efficiency).
-        marked = source_img.copy()
-        max_marked_dim = 2200
-        scale = 1.0
-        if max(marked.width, marked.height) > max_marked_dim:
-            scale = max_marked_dim / float(max(marked.width, marked.height))
-            marked = marked.resize(
-                (max(1, int(round(marked.width * scale))), max(1, int(round(marked.height * scale)))),
-                Image.Resampling.LANCZOS,
-            )
-
-        mx = int(round(x * scale))
-        my = int(round(y * scale))
-        mw = max(1, int(round(w * scale)))
-        mh = max(1, int(round(h * scale)))
-        marked_border = max(1, int(round(border * max(scale, 0.5))))
-        marked_draw = ImageDraw.Draw(marked)
-        marked_draw.rectangle([mx, my, mx + mw, my + mh], outline=marker_color, width=marked_border)
-        marked_label_bg = [mx, max(0, my - 18), mx + 34, max(0, my - 2)]
-        marked_draw.rectangle(marked_label_bg, fill=marker_color)
-        marked_draw.text((mx + 3, max(0, my - 17)), label, fill=text_color)
-        marked.save(marked_path, "PNG", compress_level=4)
-
-        # Focused crop image.
-        margin = max(36, int(max(w, h) * 1.2))
-        crop_left = max(0, x - margin)
-        crop_top = max(0, y - margin)
-        crop_right = min(source_img.width, x + w + margin)
-        crop_bottom = min(source_img.height, y + h + margin)
-
-        crop = source_img.crop((crop_left, crop_top, crop_right, crop_bottom)).copy()
-        crop_draw = ImageDraw.Draw(crop)
-        rel_x = x - crop_left
-        rel_y = y - crop_top
-        crop_draw.rectangle([rel_x, rel_y, rel_x + w, rel_y + h], outline=marker_color, width=border)
-        crop_label_bg = [rel_x, max(0, rel_y - 18), rel_x + 34, max(0, rel_y - 2)]
-        crop_draw.rectangle(crop_label_bg, fill=marker_color)
-        crop_draw.text((rel_x + 3, max(0, rel_y - 17)), label, fill=text_color)
-        crop.save(crop_path, "PNG", compress_level=3)
     
     def _compare_colors(self, figma_data: Dict, website_data: Dict) -> List[Difference]:
         """Compare color usage between Figma and website."""
@@ -4043,38 +4538,38 @@ class UIComparator:
         return differences
     
     def _compare_dimensions(self, figma_data: Dict, website_data: Dict) -> List[Difference]:
-        """Compare element dimensions."""
+        """Compare the design frame against the rendered viewport.
+
+        Legacy fallback, only reached when the detailed passes found nothing at all.
+        The frame is taken from ``selected_node_bounds`` — the actual exported frame —
+        not from ``design_tokens[0]``, which is merely the first *layer* in the tree
+        and may be a 119px label. Comparing that to a 1440px viewport reported a
+        nonsense "width mismatch" on designs that in fact matched.
+        """
         differences = []
-        
-        # This is a simplified version
-        # Full implementation would require element matching between Figma and website
-        
-        # Compare overall viewport/frame sizes
-        figma_tokens = figma_data.get("design_tokens", [])
-        if figma_tokens:
-            # Get root frame dimensions
-            root_token = figma_tokens[0]  # Assume first is root
-            figma_bounds = root_token.get("bounds", {})
-            
-            website_viewport = website_data.get("viewport", {})
-            
-            if figma_bounds and website_viewport:
-                width_diff = abs(figma_bounds.get("width", 0) - website_viewport.get("width", 0))
-                height_diff = abs(figma_bounds.get("height", 0) - website_viewport.get("height", 0))
-                
-                if width_diff > self.dimension_tolerance:
-                    differences.append(Difference(
-                        id=str(uuid.uuid4()),
-                        type=DifferenceType.DIMENSION,
-                        severity=SeverityLevel.WARNING,
-                        figma_value=f"{figma_bounds.get('width')}px",
-                        website_value=f"{website_viewport.get('width')}px",
-                        delta=f"{width_diff}px difference",
-                        description=f"Width mismatch: Figma frame vs website viewport"
-                    ))
-        
+
+        frame = Box.from_bounds(figma_data.get("selected_node_bounds"))
+        website_viewport = website_data.get("viewport") or {}
+        viewport_width = float(website_viewport.get("width") or 0)
+
+        if frame is None or viewport_width <= 0:
+            return differences
+
+        width_diff = abs(frame.width - viewport_width)
+        if width_diff > self.dimension_tolerance:
+            differences.append(Difference(
+                id=str(uuid.uuid4()),
+                type=DifferenceType.DIMENSION,
+                severity=SeverityLevel.WARNING,
+                element_name="Design frame",
+                figma_value=f"{frame.width:.0f}px",
+                website_value=f"{viewport_width:.0f}px",
+                delta=f"{width_diff:.0f}px difference",
+                description="Width mismatch: Figma frame vs website viewport",
+            ))
+
         return differences
-    
+
     def _create_visual_differences(self, similarity_scores: Dict) -> List[Difference]:
         """Create visual difference entries based on similarity scores."""
         differences = []

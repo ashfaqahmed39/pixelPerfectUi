@@ -43,6 +43,10 @@ SHOW_CROP_FIGMA_STATUS_BAR_CONTROL_KEY = "show_crop_figma_status_bar_control"
 DEFAULT_SHOW_CROP_FIGMA_STATUS_BAR_CONTROL = (os.getenv("SHOW_CROP_FIGMA_STATUS_BAR_CONTROL") or "false").strip().lower() in {"1", "true", "yes", "on"}
 SHOW_CROP_FIGMA_STATUS_BAR_CONTROL_DESCRIPTION = "Whether Figma status bar crop controls are visible in comparison form"
 
+COMPARISON_ENGINE_V2_KEY = "comparison_engine_v2"
+DEFAULT_COMPARISON_ENGINE_V2 = (os.getenv("COMPARISON_ENGINE_V2") or "false").strip().lower() in {"1", "true", "yes", "on"}
+COMPARISON_ENGINE_V2_DESCRIPTION = "Use the align-v1 comparison engine (geometric registration + pixel diff regions)"
+
 
 SYSTEM_CONFIG_DEFAULTS: Dict[str, Dict[str, str]] = {
     FREE_COMPARISONS_FOR_NEW_USER_KEY: {
@@ -76,6 +80,10 @@ SYSTEM_CONFIG_DEFAULTS: Dict[str, Dict[str, str]] = {
     SHOW_CROP_FIGMA_STATUS_BAR_CONTROL_KEY: {
         "value": "true" if DEFAULT_SHOW_CROP_FIGMA_STATUS_BAR_CONTROL else "false",
         "description": SHOW_CROP_FIGMA_STATUS_BAR_CONTROL_DESCRIPTION,
+    },
+    COMPARISON_ENGINE_V2_KEY: {
+        "value": "true" if DEFAULT_COMPARISON_ENGINE_V2 else "false",
+        "description": COMPARISON_ENGINE_V2_DESCRIPTION,
     },
 }
 
@@ -186,6 +194,20 @@ class SystemConfigService:
         finally:
             db.close()
 
+    def get_comparison_engine_v2(self) -> bool:
+        """Whether the align-v1 engine is enabled, without needing a redeploy."""
+        db = self._get_db()
+        try:
+            repo = SystemConfigRepository(db)
+            self._ensure_defaults(repo)
+            value = repo.get_value(
+                COMPARISON_ENGINE_V2_KEY,
+                "true" if DEFAULT_COMPARISON_ENGINE_V2 else "false",
+            )
+            return self._parse_bool(value or "", DEFAULT_COMPARISON_ENGINE_V2)
+        finally:
+            db.close()
+
     def get_admin_config(self) -> Dict[str, Any]:
         """Return admin-editable config values."""
         db = self._get_db()
@@ -223,6 +245,14 @@ class SystemConfigService:
                 repo.get_value(SHOW_CROP_FIGMA_STATUS_BAR_CONTROL_KEY, "false") or "false",
                 False,
             )
+            comparison_engine_v2 = self._parse_bool(
+                repo.get_value(
+                    COMPARISON_ENGINE_V2_KEY,
+                    "true" if DEFAULT_COMPARISON_ENGINE_V2 else "false",
+                )
+                or "false",
+                DEFAULT_COMPARISON_ENGINE_V2,
+            )
 
             return {
                 "free_comparisons_for_new_user": max(free_limit, 0),
@@ -233,6 +263,7 @@ class SystemConfigService:
                 "default_implementation_target": default_implementation_target,
                 "show_crop_screenshot_controls": show_crop_screenshot_controls,
                 "show_crop_figma_status_bar_control": show_crop_figma_status_bar_control,
+                "comparison_engine_v2": comparison_engine_v2,
             }
         finally:
             db.close()
@@ -274,6 +305,9 @@ class SystemConfigService:
 
         show_crop_screenshot_controls = bool(payload.get("show_crop_screenshot_controls", False))
         show_crop_figma_status_bar_control = bool(payload.get("show_crop_figma_status_bar_control", False))
+        # None/absent means "leave alone", not "disable" -- an older admin client that
+        # does not know about this key must not silently turn the engine off.
+        engine_v2 = payload.get("comparison_engine_v2")
 
         db = self._get_db()
         try:
@@ -304,6 +338,12 @@ class SystemConfigService:
                 "true" if show_crop_figma_status_bar_control else "false",
                 SHOW_CROP_FIGMA_STATUS_BAR_CONTROL_DESCRIPTION,
             )
+            if engine_v2 is not None:
+                repo.set_value(
+                    COMPARISON_ENGINE_V2_KEY,
+                    "true" if bool(engine_v2) else "false",
+                    COMPARISON_ENGINE_V2_DESCRIPTION,
+                )
             return self.get_admin_config()
         finally:
             db.close()

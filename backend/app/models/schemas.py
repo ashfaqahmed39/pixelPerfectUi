@@ -112,6 +112,28 @@ class Difference(BaseModel):
     figma_crop_image_url: Optional[str] = Field(None, description="Cropped Figma issue preview")
     website_crop_image_url: Optional[str] = Field(None, description="Cropped website issue preview")
 
+    # --- Evidence localization (align-v1) ---
+    # `figma_coordinates` / `website_coordinates` above stay in their SOURCE spaces
+    # (Figma canvas units, CSS pixels) because that is what the semantic layer
+    # measures in. The fields below are those boxes mapped into IMAGE pixels via
+    # the report's registration, which is what markers and crops are drawn from.
+    region_id: Optional[str] = Field(None, description="Linked pixel diff region, if any")
+    figma_image_coordinates: Optional[Dict[str, int]] = Field(
+        None, description="Issue box in exported Figma PNG pixels"
+    )
+    website_image_coordinates: Optional[Dict[str, int]] = Field(
+        None, description="Issue box in website screenshot pixels"
+    )
+    evidence_provenance: Literal[
+        "diff_region", "registered_dom", "registered_affine", "approximate", "unavailable"
+    ] = Field("unavailable", description="How this issue's location was determined")
+    evidence_confidence: float = Field(
+        0.0, ge=0.0, le=1.0, description="Confidence in the reported location"
+    )
+    evidence_skip_reason: Optional[str] = Field(
+        None, description="Why no location could be reported"
+    )
+
 
 class ComparisonSummary(BaseModel):
     """Summary statistics for comparison results."""
@@ -156,6 +178,18 @@ class DiffReport(BaseModel):
     decision_trace: Dict[str, Any] = Field(default_factory=dict)
     overall_match_score: float = Field(0.0, ge=0.0, le=100.0)
     error: Optional[str] = None
+
+    # --- Engine v2 (align-v1) ---
+    # `registration` is serialized in the SYNCHRONOUS pass and read back by the
+    # background enrichment thread, so both derive coordinates from one transform
+    # instead of computing their own and disagreeing.
+    registration: Optional[Dict[str, Any]] = Field(
+        None, description="Geometric registration between design and implementation"
+    )
+    diff_regions: List[Dict[str, Any]] = Field(
+        default_factory=list, description="Pixel-derived diff regions with bounding boxes"
+    )
+    engine_version: str = Field("v1", description="Comparison engine that produced this report")
 
 
 class ComparisonResponse(BaseModel):

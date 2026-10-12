@@ -15,6 +15,211 @@ logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(os.environ.get("PROJECT_ROOT", Path.cwd())).resolve()
 
 
+# Shared DOM extraction script. Used both by the standalone extract_dom_structure
+# (which opens its own page) and by capture_screenshot (which reads the DOM off the
+# same settled page the screenshot came from, so bounds match pixels).
+_DOM_EXTRACTION_JS = """
+    () => {
+        // Tight bounding box of the glyphs an element renders directly, via a Range
+        // over its own text nodes. A block-level <p>/<button> spans its container
+        // (e.g. 320px) while the text inside may only be 95px wide — Figma TEXT
+        // layers hug their glyphs, so comparing layout boxes against Figma text
+        // boxes measures two different things and invents width mismatches.
+        function glyphBounds(element, includeDescendants) {
+            let box = null;
+
+            function absorb(node) {
+                if (!node.textContent || !node.textContent.trim()) return;
+                const range = document.createRange();
+                range.selectNodeContents(node);
+                for (const r of Array.from(range.getClientRects())) {
+                    if (r.width <= 0 || r.height <= 0) continue;
+                    if (!box) {
+                        box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+                    } else {
+                        box.left = Math.min(box.left, r.left);
+                        box.top = Math.min(box.top, r.top);
+                        box.right = Math.max(box.right, r.right);
+                        box.bottom = Math.max(box.bottom, r.bottom);
+                    }
+                }
+            }
+
+            function walk(el) {
+                for (const node of el.childNodes) {
+                    if (node.nodeType === Node.TEXT_NODE) {
+                        absorb(node);
+                    } else if (includeDescendants && node.nodeType === Node.ELEMENT_NODE) {
+                        walk(node);
+                    }
+                }
+            }
+
+            walk(element);
+
+            if (box) {
+                return {
+                    x: box.left,
+                    y: box.top,
+                    width: box.right - box.left,
+                    height: box.bottom - box.top
+                };
+            }
+            return includeDescendants ? null : measuredTextBounds(element);
+        }
+
+        function directTextBounds(element) {
+            return glyphBounds(element, false);
+        }
+
+        // Glyphs of the element's ENTIRE text, descendants included. A logo authored
+        // in Figma as one TEXT layer ("Kothon AI Suite") is often implemented as a
+        // span containing a styled child span ("AI Suite"). The parent's *direct*
+        // glyphs are then only "Kothon", so comparing that to the Figma layer's full
+        // string measured two different strings and reported a width defect.
+        function fullTextBounds(element) {
+            return glyphBounds(element, true);
+        }
+
+        let _measureCtx = null;
+
+        function measuredTextBounds(element) {
+            const tag = element.tagName.toLowerCase();
+            if (tag !== 'input' && tag !== 'textarea') return null;
+
+            const text = element.value || element.getAttribute('placeholder') || '';
+            if (!text.trim()) return null;
+
+            const s = window.getComputedStyle(element);
+            if (!_measureCtx) {
+                _measureCtx = document.createElement('canvas').getContext('2d');
+            }
+            _measureCtx.font = s.font && s.font !== ''
+                ? s.font
+                : `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+
+            const width = _measureCtx.measureText(text).width;
+            if (!(width > 0)) return null;
+
+            const rect = element.getBoundingClientRect();
+            const padLeft = parseFloat(s.paddingLeft) || 0;
+            const padRight = parseFloat(s.paddingRight) || 0;
+            const borderLeft = parseFloat(s.borderLeftWidth) || 0;
+            const borderRight = parseFloat(s.borderRightWidth) || 0;
+            const fontSize = parseFloat(s.fontSize) || 14;
+
+            const contentLeft = rect.left + borderLeft + padLeft;
+            const contentWidth = Math.max(
+                0,
+                rect.width - borderLeft - borderRight - padLeft - padRight
+            );
+            const drawn = Math.min(width, contentWidth || width);
+
+            let x = contentLeft;
+            const align = (s.textAlign || 'start').toLowerCase();
+            if (align === 'center') {
+                x = contentLeft + Math.max(0, (contentWidth - drawn) / 2);
+            } else if (align === 'right' || align === 'end') {
+                x = contentLeft + Math.max(0, contentWidth - drawn);
+            }
+
+            return {
+                x: x,
+                y: rect.top + (rect.height - fontSize) / 2,
+                width: drawn,
+                height: fontSize
+            };
+        }
+
+        function extractElement(element) {
+            if (element.nodeType !== Node.ELEMENT_NODE) {
+                return null;
+            }
+
+            const computedStyle = window.getComputedStyle(element);
+            const rect = element.getBoundingClientRect();
+
+            return {
+                tagName: element.tagName.toLowerCase(),
+                id: element.id || null,
+                ariaLabel: element.getAttribute('aria-label') || null,
+                title: element.getAttribute('title') || null,
+                // Inputs/images carry their visible text in attributes, not in
+                // textContent. Without these, a Figma text layer matching a field's
+                // placeholder can never be matched and is falsely reported missing.
+                placeholder: element.getAttribute('placeholder') || null,
+                alt: element.getAttribute('alt') || null,
+                inputValue: (typeof element.value === 'string' && element.value) ? element.value : null,
+                // Placeholder text is painted in the ::placeholder colour, not the
+                // input's `color` (which styles typed text). Comparing a Figma
+                // placeholder layer against `color` reported a colour defect on every
+                // correctly-styled field.
+                placeholderColor: (function () {
+                    if (!element.getAttribute('placeholder')) return null;
+                    try {
+                        const ps = window.getComputedStyle(element, '::placeholder');
+                        return (ps && ps.color) ? ps.color : null;
+                    } catch (e) {
+                        return null;
+                    }
+                })(),
+                classes: Array.from(element.classList),
+                bounds: {
+                    x: rect.x,
+                    y: rect.y,
+                    width: rect.width,
+                    height: rect.height
+                },
+                textBounds: directTextBounds(element),
+                fullTextBounds: fullTextBounds(element),
+                styles: {
+                    color: computedStyle.color,
+                    backgroundColor: computedStyle.backgroundColor,
+                    backgroundImage: computedStyle.backgroundImage,
+                    boxShadow: computedStyle.boxShadow,
+                    fill: computedStyle.fill,
+                    stroke: computedStyle.stroke,
+                    fontSize: computedStyle.fontSize,
+                    fontFamily: computedStyle.fontFamily,
+                    fontWeight: computedStyle.fontWeight,
+                    lineHeight: computedStyle.lineHeight,
+                    letterSpacing: computedStyle.letterSpacing,
+                    margin: {
+                        top: computedStyle.marginTop,
+                        right: computedStyle.marginRight,
+                        bottom: computedStyle.marginBottom,
+                        left: computedStyle.marginLeft
+                    },
+                    padding: {
+                        top: computedStyle.paddingTop,
+                        right: computedStyle.paddingRight,
+                        bottom: computedStyle.paddingBottom,
+                        left: computedStyle.paddingLeft
+                    },
+                    border: {
+                        width: computedStyle.borderWidth,
+                        style: computedStyle.borderStyle,
+                        color: computedStyle.borderColor,
+                        radius: computedStyle.borderRadius
+                    },
+                    display: computedStyle.display,
+                    position: computedStyle.position,
+                    flexDirection: computedStyle.flexDirection,
+                    justifyContent: computedStyle.justifyContent,
+                    alignItems: computedStyle.alignItems,
+                    gap: computedStyle.gap
+                },
+                textContent: element.textContent ? element.textContent.trim().substring(0, 100) : null,
+                children: Array.from(element.children).map(child => extractElement(child)).filter(Boolean)
+            };
+        }
+
+        return extractElement(document.body);
+    }
+"""
+
+
+
 def convert_localhost_url(url: str) -> tuple[str, dict]:
     """
     Convert localhost URLs to host.docker.internal for Docker container access.
@@ -1098,6 +1303,7 @@ class WebsiteAnalyzer:
                 component_box = await element.bounding_box()
                 await element.screenshot(path=output_path, scale="device")
                 logger.info(f"Component screenshot saved: {output_path} (resolved selector: {resolved_selector})")
+                dom_structure = await self._extract_dom_from_page(page)
                 return {
                     "path": output_path,
                     "capture_dpr": capture_dpr,
@@ -1106,12 +1312,18 @@ class WebsiteAnalyzer:
                     "component_selector": resolved_selector,
                     "component_box_css": component_box,
                     "page_metrics": page_metrics,
+                    "dom_structure": dom_structure,
                 }
 
             # Default full-page screenshot mode
             await page.screenshot(path=output_path, full_page=full_page, scale="device")
-            
+
             logger.info(f"Screenshot saved: {output_path}")
+            # Read the DOM off THIS page, in the exact state the screenshot captured,
+            # so element bounds line up with pixels. A separate page load can settle
+            # at a different height (login-gated pages especially) and throw markers
+            # thousands of pixels off.
+            dom_structure = await self._extract_dom_from_page(page)
             return {
                 "path": output_path,
                 "capture_dpr": capture_dpr,
@@ -1120,8 +1332,9 @@ class WebsiteAnalyzer:
                 "component_selector": None,
                 "component_box_css": None,
                 "page_metrics": page_metrics,
+                "dom_structure": dom_structure,
             }
-            
+
         finally:
             await page.close()
     
@@ -1844,80 +2057,24 @@ class WebsiteAnalyzer:
                 wait_for_selector=wait_for_selector,
                 dismiss_cookies=True,
             )
-            
-            # Extract complete DOM with computed styles
-            dom_data = await page.evaluate("""
-                () => {
-                    function extractElement(element) {
-                        if (element.nodeType !== Node.ELEMENT_NODE) {
-                            return null;
-                        }
-                        
-                        const computedStyle = window.getComputedStyle(element);
-                        const rect = element.getBoundingClientRect();
-                        
-                        return {
-                            tagName: element.tagName.toLowerCase(),
-                            id: element.id || null,
-                            ariaLabel: element.getAttribute('aria-label') || null,
-                            title: element.getAttribute('title') || null,
-                            classes: Array.from(element.classList),
-                            bounds: {
-                                x: rect.x,
-                                y: rect.y,
-                                width: rect.width,
-                                height: rect.height
-                            },
-                            styles: {
-                                color: computedStyle.color,
-                                backgroundColor: computedStyle.backgroundColor,
-                                backgroundImage: computedStyle.backgroundImage,
-                                boxShadow: computedStyle.boxShadow,
-                                fill: computedStyle.fill,
-                                stroke: computedStyle.stroke,
-                                fontSize: computedStyle.fontSize,
-                                fontFamily: computedStyle.fontFamily,
-                                fontWeight: computedStyle.fontWeight,
-                                lineHeight: computedStyle.lineHeight,
-                                letterSpacing: computedStyle.letterSpacing,
-                                margin: {
-                                    top: computedStyle.marginTop,
-                                    right: computedStyle.marginRight,
-                                    bottom: computedStyle.marginBottom,
-                                    left: computedStyle.marginLeft
-                                },
-                                padding: {
-                                    top: computedStyle.paddingTop,
-                                    right: computedStyle.paddingRight,
-                                    bottom: computedStyle.paddingBottom,
-                                    left: computedStyle.paddingLeft
-                                },
-                                border: {
-                                    width: computedStyle.borderWidth,
-                                    style: computedStyle.borderStyle,
-                                    color: computedStyle.borderColor,
-                                    radius: computedStyle.borderRadius
-                                },
-                                display: computedStyle.display,
-                                position: computedStyle.position,
-                                flexDirection: computedStyle.flexDirection,
-                                justifyContent: computedStyle.justifyContent,
-                                alignItems: computedStyle.alignItems,
-                                gap: computedStyle.gap
-                            },
-                            textContent: element.textContent ? element.textContent.trim().substring(0, 100) : null,
-                            children: Array.from(element.children).map(child => extractElement(child)).filter(Boolean)
-                        };
-                    }
-                    
-                    return extractElement(document.body);
-                }
-            """)
-            
-            return dom_data
-            
+
+            return await self._extract_dom_from_page(page)
+
         finally:
             await page.close()
+
+    async def _extract_dom_from_page(self, page: Page) -> Dict:
+        """Extract the DOM tree + computed styles from an ALREADY-SETTLED page.
+
+        Element bounds (``getBoundingClientRect``) are only meaningful relative to
+        the render they were measured in. Capturing them from a *different* page
+        load than the screenshot was the root of misplaced markers: the two loads
+        settled at different heights (login-gated pages especially), so a matched
+        element's DOM box could land tens of thousands of pixels away from where it
+        actually is in the screenshot. Callers that already have the screenshot's
+        page must read the DOM from that same page via this helper.
+        """
+        return await page.evaluate(_DOM_EXTRACTION_JS)
     
     async def extract_colors(
         self,
@@ -2333,34 +2490,65 @@ class WebsiteAnalyzer:
             screenshot_metadata = capture_result
         else:
             screenshot_metadata = {"path": str(capture_result)}
-        
+
+        # Prefer the DOM captured from the screenshot's own page — its bounds match
+        # the pixels. Only fall back to a fresh load if that is somehow missing.
+        dom_from_capture = screenshot_metadata.pop("dom_structure", None)
+
         extraction_start = asyncio.get_event_loop().time()
-        dom_structure, colors, colors_with_elements, fonts = await asyncio.gather(
-            self.extract_dom_structure(
-                url,
-                viewport=viewport,
-                login_script=login_script,
-                wait_for_selector=wait_for_selector,
-            ),
-            self.extract_colors(
-                url,
-                viewport=viewport,
-                login_script=login_script,
-                wait_for_selector=wait_for_selector,
-            ),
-            self.extract_colors_with_elements(
-                url,
-                viewport=viewport,
-                login_script=login_script,
-                wait_for_selector=wait_for_selector,
-            ),
-            self.extract_fonts(
-                url,
-                viewport=viewport,
-                login_script=login_script,
-                wait_for_selector=wait_for_selector,
-            ),
-        )
+        if dom_from_capture is not None:
+            colors, colors_with_elements, fonts = await asyncio.gather(
+                self.extract_colors(
+                    url,
+                    viewport=viewport,
+                    login_script=login_script,
+                    wait_for_selector=wait_for_selector,
+                ),
+                self.extract_colors_with_elements(
+                    url,
+                    viewport=viewport,
+                    login_script=login_script,
+                    wait_for_selector=wait_for_selector,
+                ),
+                self.extract_fonts(
+                    url,
+                    viewport=viewport,
+                    login_script=login_script,
+                    wait_for_selector=wait_for_selector,
+                ),
+            )
+            dom_structure = dom_from_capture
+        else:
+            logger.warning(
+                "Screenshot page returned no DOM; falling back to a separate load. "
+                "Marker coordinates may not align with the screenshot."
+            )
+            dom_structure, colors, colors_with_elements, fonts = await asyncio.gather(
+                self.extract_dom_structure(
+                    url,
+                    viewport=viewport,
+                    login_script=login_script,
+                    wait_for_selector=wait_for_selector,
+                ),
+                self.extract_colors(
+                    url,
+                    viewport=viewport,
+                    login_script=login_script,
+                    wait_for_selector=wait_for_selector,
+                ),
+                self.extract_colors_with_elements(
+                    url,
+                    viewport=viewport,
+                    login_script=login_script,
+                    wait_for_selector=wait_for_selector,
+                ),
+                self.extract_fonts(
+                    url,
+                    viewport=viewport,
+                    login_script=login_script,
+                    wait_for_selector=wait_for_selector,
+                ),
+            )
         logger.info(
             "WebsiteTiming stage=post_capture_extraction_parallel elapsed_ms=%d",
             int((asyncio.get_event_loop().time() - extraction_start) * 1000),

@@ -59,6 +59,33 @@ class Settings(BaseSettings):
     SPACING_TOLERANCE: int = 2  # Pixels
     PIXEL_DIFF_THRESHOLD: float = 0.95  # SSIM threshold
     VISUAL_DIFF_MAX_HEIGHT: int = 2000  # Preview artifact cap (downscale only)
+
+    # Comparison engine v2 ("align-v1"): geometric registration + pixel diff regions.
+    COMPARISON_ENGINE_V2: bool = False
+    COMPARISON_ENGINE_SHADOW: bool = False  # Run v2 alongside v1 without publishing it
+
+    # Registration. Anchors verify the analytically-known export scale / capture DPR;
+    # they never override it. Below MIN_CONFIDENCE we report "location unavailable"
+    # rather than drawing a marker we do not trust.
+    REGISTRATION_MIN_ANCHORS: int = 6
+    REGISTRATION_INLIER_PX: float = 12.0
+    REGISTRATION_MAX_ANISOTROPY: float = 0.08  # Beyond this, collapse to one scale
+    REGISTRATION_MIN_CONFIDENCE: float = 0.45
+
+    # Diff mask. The threshold pair is a CONJUNCTION: high delta-E with high SSIM is
+    # font hinting, low SSIM with tiny delta-E is gradient banding. Requiring both
+    # suppresses the two dominant false-positive classes.
+    VISUAL_DELTA_E_THRESHOLD: float = 2.3  # CIEDE2000, the looks-same default
+    VISUAL_SSIM_FLOOR: float = 0.90
+    VISUAL_ANTIALIAS_DILATE_PX: int = 2
+    VISUAL_MASK_BAND_PX: int = 4096  # Band height; full-canvas float32 maps blow up RAM
+
+    # Region extraction and ranking.
+    VISUAL_REGION_MIN_AREA_RATIO: float = 0.002
+    VISUAL_REGION_WARNING_AREA_RATIO: float = 0.015
+    VISUAL_REGION_CRITICAL_AREA_RATIO: float = 0.05
+    VISUAL_REGION_MERGE_PROXIMITY_PX: int = 20
+    VISUAL_REGION_MAX_REGIONS: int = 40
     
     # Database (PostgreSQL)
     DATABASE_URL: str = "postgresql://postgres:postgres@localhost:5432/pixel_perfect_ui"
